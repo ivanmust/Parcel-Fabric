@@ -8,8 +8,8 @@ See [docs/ASSESSMENT.md](docs/ASSESSMENT.md) for the technical assessment, archi
 ## Prerequisites (Windows)
 
 - Node.js 22 or newer (tested with 24.20)
-- Network access to `https://esrirw.rw` and `https://js.arcgis.com` (SDK and Calcite assets load from the CDN)
-- A Portal for ArcGIS account on `https://esrirw.rw/portal`
+- Network access to `https://gis.qtglobal.rw` and `https://js.arcgis.com` (SDK and Calcite assets load from the CDN)
+- A Portal for ArcGIS account on `https://gis.qtglobal.rw/portal`
 
 ## Install
 

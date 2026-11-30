@@ -56,6 +56,8 @@ interface EditingState {
   fabricOpsInSession: number;
   busy: string | null;
   activeRecord: ActiveRecord | null;
+  /** The transaction whose record was made and activated automatically on Start editing (a LAIS version); the New record button is hidden. */
+  autoRecordFor: string | null;
   history: EditHistoryEntry[];
   selection: SelectionSummary[];
   selectionMode: SelectionMode;
@@ -92,6 +94,7 @@ export const useEditing = create<EditingState>((set, get) => ({
   fabricOpsInSession: 0,
   busy: null,
   activeRecord: null,
+  autoRecordFor: null,
   history: [],
   selection: [],
   selectionMode: "new",

@@ -10,6 +10,7 @@ import { getMapController } from "../map/MapController";
 import { useEditing, isDefaultVersion } from "../../stores/editingStore";
 import { useApp, hasPermission } from "../../stores/appStore";
 import { isLaisVersionName } from "./laisVersions";
+import { recordService } from "../parcel-fabric/recordService";
 import { arcgisError, describeArcGISError, fetchServiceJson } from "../../services/arcgis/serviceMetadata";
 import { audit } from "../../services/audit/audit";
 import type { Permission } from "../../types/app";
@@ -307,10 +308,26 @@ class VersionSession {
       this.store.addHistory({ kind: "session", action: "Started editing", ok: true });
       audit("edit-session.start", "success", current.name);
       window.addEventListener("beforeunload", beforeUnload);
+      if (!forVersionOperation) await this.ensureTransactionRecord(current.name);
     } catch (e) {
       this.store.patch({ session: "reading" });
       audit("edit-session.start", "failure", current.name, { error: describeArcGISError(e) });
       throw arcgisError(e);
+    }
+  }
+
+  /**
+   * A LAIS transaction's version gets its record automatically (see recordService.ensureLaisRecord). A failure
+   * is reported but never stops the editor: the record can still be made by hand.
+   */
+  private async ensureTransactionRecord(versionName: string): Promise<void> {
+    this.store.patch({ autoRecordFor: null });
+    if (!isLaisVersionName(versionName)) return;
+    try {
+      await recordService.ensureLaisRecord(versionName);
+    } catch (e) {
+      this.store.patch({ autoRecordFor: null });
+      useApp.getState().log("warning", "records", "Could not create the record for this transaction automatically; create or pick one by hand", describeArcGISError(e));
     }
   }
 

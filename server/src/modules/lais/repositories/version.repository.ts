@@ -3,12 +3,21 @@ import { config } from "../../../config/env.js";
 import { logger } from "../../../common/logging/logger.js";
 import { arcgisPost, ArcGisError, type ArcGisJson } from "../../../common/arcgis/arcgis-client.js";
 import { asConfigurationError } from "../domain/gis-errors.js";
+import { sqlList } from "../../../common/utils/sql.js";
 import type { Attributes } from "../models/transaction.model.js";
 
 export interface VersionRef {
   /** Fully qualified, e.g. owner.SUBV-X-20261125 */
   name: string;
   guid: string;
+}
+
+/** A row of the Records table to write inside a version. The row is found by `nameField` (the version's name). */
+export interface RecordWrite {
+  url: string;
+  objectIdField: string;
+  nameField: string;
+  attributes: Attributes;
 }
 
 const vmsUrl = () => config.lais.versionManagementUrl;
@@ -99,6 +108,31 @@ export class VersionSession {
     if (results.length !== updates.length || failed) throw new ArcGisError(failed?.error?.description ?? "ArcGIS did not confirm the Plot updates");
   }
 
+  /** The Records row of this version with the given name, if the version already has one. */
+  async findRecord(write: RecordWrite): Promise<number | null> {
+    const body = await arcgisPost(
+      `${write.url}/query`,
+      { where: `UPPER(${write.nameField}) IN (${sqlList([String(write.attributes[write.nameField]).toUpperCase()])})`, outFields: write.objectIdField, returnGeometry: "false", gdbVersion: this.version.name },
+      this.token,
+    );
+    const row = ((body.features ?? []) as Array<{ attributes?: Attributes }>)[0]?.attributes;
+    const id = Number(row?.[write.objectIdField]);
+    return Number.isFinite(id) && row ? id : null;
+  }
+
+  /** Add the Records row (or fill the one the version already has), all or none. */
+  async saveRecord(write: RecordWrite, existingObjectId: number | null): Promise<void> {
+    const feature = JSON.stringify([{ attributes: existingObjectId === null ? write.attributes : { ...write.attributes, [write.objectIdField]: existingObjectId } }]);
+    const result = await arcgisPost(
+      `${write.url}/applyEdits`,
+      { gdbVersion: this.version.name, sessionID: this.id, rollbackOnFailure: "true", [existingObjectId === null ? "adds" : "updates"]: feature },
+      this.token,
+    );
+    const results = (result[existingObjectId === null ? "addResults" : "updateResults"] ?? []) as Array<{ success?: boolean; error?: { description?: string } }>;
+    const failed = results.find((r) => !r.success);
+    if (results.length !== 1 || failed) throw new ArcGisError(failed?.error?.description ?? "ArcGIS did not confirm the Records row");
+  }
+
   /** Reconcile with sde.DEFAULT and post; conflicts abort, so nothing is posted. */
   async reconcileAndPost(): Promise<ArcGisJson> {
     return this.call("reconcile", { abortIfConflicts: "true", conflictDetection: "byObject", withPost: "true", async: "false" });
@@ -123,12 +157,18 @@ export async function withVersionSession<T>(token: string, version: VersionRef, 
   }
 }
 
-/** Attribute updates of Plots inside the version, saved in one session (all or none). */
-export async function editInVersion(token: string, version: VersionRef, updates: Attributes[]): Promise<void> {
+/**
+ * Attribute updates of Plots inside the version, saved in one session (all or none). With `record`, the
+ * transaction's row in the Records table is written in the same session, so the Plots and the record
+ * are saved together or not at all.
+ */
+export async function editInVersion(token: string, version: VersionRef, updates: Attributes[], record?: RecordWrite): Promise<void> {
   try {
     await withVersionSession(token, version, async (session) => {
+      const existingRecord = record ? await session.findRecord(record) : null;
       await session.startEditing();
       await session.updatePlots(updates);
+      if (record) await session.saveRecord(record, existingRecord);
       await session.save();
     });
   } catch (error) {

@@ -14,9 +14,9 @@ import type { Server } from "node:http";
 const KEY = "test-lais-key-0123456789abcdef0123456789abcdef";
 const PORTAL = "https://fake-gis.test/portal";
 const SERVER = "https://fake-gis.test/server";
-const PLOT = `${SERVER}/rest/services/ParcelFabric/FeatureServer/17`;
-const VMS = `${SERVER}/rest/services/ParcelFabric/VersionManagementServer`;
-const RECORDS = `${SERVER}/rest/services/ParcelFabric/FeatureServer/2`;
+const PLOT = `${SERVER}/rest/services/ParcelFabric_POC/FeatureServer/17`;
+const VMS = `${SERVER}/rest/services/ParcelFabric_POC/VersionManagementServer`;
+const RECORDS = `${SERVER}/rest/services/ParcelFabric_POC/FeatureServer/2`;
 const REFERER = "https://gis-api.test";
 const WEBHOOK = "https://lais-webhook.test/editing-done";
 const WEBHOOK_KEY = "key-issued-by-lais-0123456789";
@@ -69,7 +69,11 @@ const FIELDS = [
   { name: "last_edited_user" },
   { name: "editing_status", domain: { codedValues: [{ code: "Edits done", name: "Edits done" }] } },
 ];
-const RECORD_FIELDS = [{ name: "objectid" }, { name: "name" }, { name: "recordeddate" }, { name: "globalid" }, { name: "transaction_id" }];
+const RECORD_FIELDS = [
+  { name: "objectid" }, { name: "name" }, { name: "recordeddate" }, { name: "globalid" }, { name: "transaction_id" },
+  { name: "transaction_type" }, { name: "transaction_status" }, { name: "transaction_date" }, { name: "case_" },
+  { name: "validation_message" }, { name: "version_status" }, { name: "version_name" },
+];
 
 const fake = {
   calls: [] as Call[],
@@ -323,6 +327,21 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
     }
     return json({ success: true });
   }
+  if (url === `${RECORDS}/applyEdits`) {
+    if (!params.gdbVersion) return json({ error: { code: 400, message: "TEST GUARD: applyEdits without gdbVersion would edit DEFAULT" } });
+    const v = fake.versions.find((x) => x.name === params.gdbVersion);
+    if (!v?.pending) return json({ error: { code: 400, message: "not in an edit session" } });
+    const rows = fake.versionRecords.get(v.name) ?? [];
+    if (params.adds) {
+      const added = JSON.parse(params.adds) as Array<{ attributes: Attrs }>;
+      added.forEach((a, i) => rows.push({ objectid: 900 + rows.length + i, globalid: `{REC-${rows.length + i}}`, ...a.attributes }));
+      fake.versionRecords.set(v.name, rows);
+      return json({ addResults: added.map(() => ({ success: true })) });
+    }
+    const updated = JSON.parse(params.updates!) as Array<{ attributes: Attrs }>;
+    for (const u of updated) Object.assign(rows.find((r) => r.objectid === u.attributes.objectid) ?? {}, u.attributes);
+    return json({ updateResults: updated.map(() => ({ success: true })) });
+  }
   if (url === `${PLOT}/applyEdits`) {
     if (!params.gdbVersion) return json({ error: { code: 400, message: "TEST GUARD: applyEdits without gdbVersion would edit DEFAULT" } });
     const v = fake.versions.find((x) => x.name === params.gdbVersion);
@@ -517,8 +536,27 @@ describe("successful submission", () => {
     assert.equal(JSON.parse(edit!.params.updates!).length, 1);
 
     const order = fake.calls.map((c) => c.url.split("/").pop()).filter((s) => /^(startReading|startEditing|applyEdits|stopEditing|stopReading)$/.test(s!));
-    assert.deepEqual(order, ["startReading", "startEditing", "applyEdits", "stopEditing", "stopReading"]);
+    assert.deepEqual(order, ["startReading", "startEditing", "applyEdits", "applyEdits", "stopEditing", "stopReading"]);
     assert.equal(gisCalls("/stopEditing")[0]!.params.saveEdits, "true");
+
+    // The same transaction is saved as the version's row in the Records table, in the same edit session.
+    const recordEdit = fake.calls.find((c) => c.url === `${RECORDS}/applyEdits`)!;
+    assert.equal(recordEdit.params.gdbVersion, r.body.data.version_name);
+    assert.equal(recordEdit.params.sessionID, edit!.params.sessionID);
+    const record = JSON.parse(recordEdit.params.adds!)[0].attributes;
+    assert.deepEqual(record, {
+      name: "SUBV-LAIS-SUB-2026-00125-20261124",
+      recordeddate: Date.parse(valid.Transaction_Date),
+      transaction_id: valid.Transaction_ID,
+      transaction_type: "Subdivision",
+      transaction_status: "New",
+      transaction_date: Date.parse(valid.Transaction_Date),
+      case_: "Yes",
+      validation_message: "Validated by the LAIS integration API",
+      version_status: "VersionCreated",
+      version_name: r.body.data.version_name,
+    });
+    assert.equal(fake.records.length, 0, "DEFAULT must have no new record");
     assert.equal(fake.plots.get(1)!.transaction_id, undefined, "DEFAULT must be untouched");
     assert.ok(fake.calls.every((c) => c.referer === `${REFERER}/`), "every ArcGIS call must send the token's Referer");
   });
@@ -1035,6 +1073,60 @@ describe("completion: LAIS sees when GIS has posted the change, and the resultin
     const l = await get("/transactions?updatedSince=yesterday&stage=Done&limit=0&page=2");
     assert.equal(l.status, 400);
     assert.deepEqual(l.body.errors.map((e: any) => `${e.field}:${e.code}`).sort(), ["limit:INVALID_LIMIT", "page:UNKNOWN_FIELD", "stage:INVALID_STAGE", "updatedSince:INVALID_DATE"]);
+  });
+});
+
+describe("start editing: the record of a LAIS version", () => {
+  const VERSION = "svc_lais.SUBV-LAIS-SUB-2026-00125-20261124";
+  const startEditing = async (body: unknown, token = "editor-token") => {
+    const res = await fetch(`${base.replace(/\/lais$/, "/lais-records")}/start-editing`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", ...client() },
+      body: JSON.stringify(body),
+    });
+    return { status: res.status, body: (await res.json()) as Record<string, any> };
+  };
+
+  test("a LAIS version answers the record to have, with the transaction fields; nothing is written", async () => {
+    assert.equal((await submit({ ...valid, Transaction_Status: "New" })).status, 201);
+    fake.calls = [];
+    const r = await startEditing({ version_name: VERSION });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(r.body.lais_transaction, true);
+    assert.equal(r.body.transaction_id, valid.Transaction_ID);
+    assert.equal(r.body.record.name, "SUBV-LAIS-SUB-2026-00125-20261124");
+    assert.deepEqual(r.body.record.attributes, {
+      name: "SUBV-LAIS-SUB-2026-00125-20261124",
+      recordeddate: Date.parse(valid.Transaction_Date),
+      transaction_id: valid.Transaction_ID,
+      transaction_type: "Subdivision",
+      transaction_status: "New",
+      transaction_date: Date.parse(valid.Transaction_Date),
+      case_: "Yes",
+      validation_message: "Validated by the LAIS integration API",
+      version_status: "VersionCreated",
+      version_name: VERSION,
+    });
+    assert.equal(gisCalls("/applyEdits").length + gisCalls("/startEditing").length + gisCalls("/create").length, 0, "the editor's own session writes the row");
+  });
+
+  test("the short version name works, and Transaction_Status is left out when LAIS did not send it", async () => {
+    await submit(valid);
+    const r = await startEditing({ version_name: "SUBV-LAIS-SUB-2026-00125-20261124" });
+    assert.equal(r.body.lais_transaction, true);
+    assert.equal("transaction_status" in r.body.record.attributes, false);
+  });
+
+  test("a version that is not a LAIS transaction's → lais_transaction false, no record", async () => {
+    await submit(valid);
+    const r = await startEditing({ version_name: "gisa@esri_rw.MY-OWN-VERSION" });
+    assert.equal(r.status, 200);
+    assert.deepEqual(r.body, { lais_transaction: false, transaction_id: null, record: null });
+  });
+
+  test("version_name is required; viewers cannot call it", async () => {
+    assert.equal((await startEditing({})).status, 400);
+    assert.equal((await startEditing({ version_name: VERSION }, "viewer-token")).status, 403);
   });
 });
 

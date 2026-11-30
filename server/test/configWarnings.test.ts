@@ -4,8 +4,8 @@ import { configWarnings } from "../src/config/config-warnings.js";
 
 const base = {
   NODE_ENV: "production" as const,
-  APP_ORIGINS: ["https://esrirw.rw"],
-  LAIS_ARCGIS_REFERER: "https://esrirw.rw",
+  APP_ORIGINS: ["https://gis.qtglobal.rw"],
+  LAIS_ARCGIS_REFERER: "https://gis.qtglobal.rw",
   LAIS_EDITING_DONE: "true" as const,
   LAIS_WEBHOOK_URL: "https://lais.example.rw/gis/editing-done",
   LAIS_WEBHOOK_KEY: "k".repeat(64),

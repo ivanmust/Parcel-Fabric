@@ -319,6 +319,7 @@ function ParcelFabricCard() {
 
 function ActiveRecordCard({ editing }: { editing: boolean }) {
   const active = useEditing((s) => s.activeRecord);
+  const autoRecordFor = useEditing((s) => s.autoRecordFor);
   const [query, setQuery] = useState("");
   const [rows, setRows] = useState<RecordRow[] | null>(null);
   const [creating, setCreating] = useState(false);
@@ -393,7 +394,13 @@ function ActiveRecordCard({ editing }: { editing: boolean }) {
         </calcite-list>
       )}
       {rows && rows.length === 0 && <div className="muted" style={{ fontSize: 12 }}>No records match.</div>}
+      {editing && autoRecordFor && (
+        <div className="muted" style={{ fontSize: 12 }}>
+          Created automatically from LAIS transaction {autoRecordFor}. It is the active record for this version.
+        </div>
+      )}
       {editing &&
+        !autoRecordFor &&
         (creating ? (
           <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
             <calcite-label scale="s" style={{ margin: 0 }}>

@@ -2,7 +2,7 @@
 import { env } from "./helpers.mjs";
 
 const REFERER = "http://localhost:5174";
-const VMS = "https://esrirw.rw/server/rest/services/ParcelFabric/VersionManagementServer";
+const VMS = "https://gis.qtglobal.rw/server/rest/services/ParcelFabric_POC/VersionManagementServer";
 const post = async (url, params) => {
   const r = await fetch(url, {
     method: "POST",
@@ -11,7 +11,7 @@ const post = async (url, params) => {
   });
   return r.json();
 };
-const tok = await post("https://esrirw.rw/portal/sharing/rest/generateToken", {
+const tok = await post("https://gis.qtglobal.rw/portal/sharing/rest/generateToken", {
   username: env.ARCGIS_USERNAME,
   password: env.ARCGIS_PASSWORD,
   client: "referer",
