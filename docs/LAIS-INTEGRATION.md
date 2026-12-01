@@ -49,7 +49,7 @@ LAIS asks; the API never calls LAIS. `GET /api/lais/transactions/{Transaction_ID
 
 `stage`:
 - `InReview`: the change is not in sde.DEFAULT yet.
-- `Posted`: an editor did the work in the version and Reconcile & Post put it in sde.DEFAULT. `result` gives the resulting `parcels` (UPI, area, location, `current`), the `retired_parcels` (expired UPIs) and the Parcel Fabric `records`. The parcels are fixed when the API first sees the change. Their attributes are re-read on every call, so a UPI that GIS assigns later shows up and the `UPI_MISSING` warning goes.
+- `Posted`: an editor did the work in the version and Reconcile & Post put it in sde.DEFAULT. `result` gives the resulting `parcels` (UPI, area, location, `current`), the `retired_parcels` (expired UPIs, each with its `end_date`: the `end_date` stored in GIS if the Parcel layer has that field, else the registrar's approval time, else the time the change was posted) and the Parcel Fabric `records`. On approval GIS also writes `end_date` on the replaced parcel, but only when the Parcel layer has an `end_date` date field (the live layer 15 did not on 2026-12-01; the API logs a warning at approval). The parcels are fixed when the API first sees the change. Their attributes are re-read on every call, so a UPI that GIS assigns later shows up and the `UPI_MISSING` warning goes.
 - `Closed`: the version is gone and the change never reached sde.DEFAULT (cancelled). A resubmission does not recreate it.
 
 How the API finds the change, reading sde.DEFAULT only, with no licence needed:
@@ -60,6 +60,16 @@ How the API finds the change, reading sde.DEFAULT only, with no licence needed:
 **Editors:** name the record after the version, and run **Assign UPIs** before posting. Otherwise LAIS sees `UPI_MISSING`. A CorrectBoundaries without a record named after the version, posted in `version-only` mode, is never detected as Posted.
 
 `area_sqm` comes from `size`, or the shape area when `size` is empty. The location fields are empty on parcels the editor creates unless the editor fills them.
+
+## Parcel preview: the parent before the change, the resulting parcels after it, with their UPIs (built)
+
+`GET /api/lais/transactions/{Transaction_ID}/parcel-preview[?format=json|svg]`, `X-API-Key` like the rest of the LAIS API. Read-only (it never edits or locks anything), so LAIS can call it whenever the registrar opens a transaction.
+
+- **Left (before):** the transaction's parcel(s) as they are in sde.DEFAULT, with UPI and area. **Right (after):** the parcels the GIS editor saved in the transaction's version (or, once posted, the official parcels), each with its UPI and area. Both sides use the same scale, and a dashed line on the right marks the original boundary.
+- `format=json` (default): the usual LAIS envelope; `data` has `state`, `stage`, `parent_parcels[]` and `child_parcels[]` (`UPI`, `upi_status`, `parcel_ref`, `area_sqm`, location, GeoJSON `geometry` in EPSG:4326), `totals`, `bbox`, `warnings[]` and `svg` (the picture as an SVG document, to show inline). Use the GeoJSON to draw your own map. `format=svg` returns the picture alone as `image/svg+xml`, usable as `<img src>` (the key is a header, so fetch it from your server and pass the image on).
+- **`state`:** `awaiting_edit` (the editor has not saved the subdivision yet: only the parent is drawn) · `proposed` (the editor's saved work; not official yet) · `posted` (official, in sde.DEFAULT) · `closed` (the version was removed without posting).
+- **`upi_status` of a resulting parcel:** `assigned` (GIS holds the UPI) · `planned` (reserved by the approval that is posting it) · `pending` (GIS assigns the UPI when the registrar approves; the picture says "UPI at approval"). So a parcel proposed by the editor has no UPI yet; after approve the same call shows the real ones.
+- **Errors:** `404 NOT_FOUND` (unknown Transaction_ID), `400 INVALID_FORMAT`, `409 VERSION_IN_USE` (the editor is saving: retry in a moment), `502` (GIS unavailable). `warnings[]` flags things like areas that do not add up, a subdivision with a single resulting parcel, or a CorrectBoundaries already posted (the original boundary is then no longer kept).
 
 ## "Editing done": GIS tells LAIS the work is ready for approval (built; switched off)
 

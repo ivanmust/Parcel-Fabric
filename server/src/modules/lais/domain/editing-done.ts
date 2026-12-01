@@ -32,7 +32,7 @@ const MAX_PARCELS = 500;
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
-function parcelBase(schema: LayerSchema, a: Attributes): ParcelSummary {
+export function parcelBase(schema: LayerSchema, a: Attributes): ParcelSummary {
   const first = (key: Optional) => (schema.optional[key] ?? []).map((f) => a[f]).find((v) => v !== null && v !== undefined && v !== "");
   const area = (schema.optional.area ?? []).map((f) => a[f]).find((v): v is number => typeof v === "number");
   const location = Object.fromEntries(LOCATION.map((k) => [k, text(first(k))])) as Pick<ParcelSummary, "province" | "district" | "sector" | "cell" | "village">;
@@ -42,7 +42,7 @@ function parcelBase(schema: LayerSchema, a: Attributes): ParcelSummary {
 const plotOutFields = (schema: LayerSchema) =>
   unique([schema.objectIdField, ...(schema.globalIdField ? [schema.globalIdField] : []), schema.fields.upi, schema.fields.retiredBy, ...Object.values(schema.optional).flat()]);
 
-async function plots(token: string, schema: LayerSchema, where: string, gdbVersion: string | undefined, withShape: boolean) {
+export async function plots(token: string, schema: LayerSchema, where: string, gdbVersion: string | undefined, withShape: boolean) {
   const body = await arcgisPost(
     `${config.lais.plotLayerUrl}/query`,
     {
@@ -65,7 +65,7 @@ export const workFingerprint = (body: Pick<EditingDoneBody, "proposed_parcels" |
     parents: body.parent_parcels.map((p) => `${p.UPI}|${p.area_sqm}`).sort(),
   });
 
-interface VersionWork {
+export interface VersionWork {
   /** The new parcels: current Plots the work created in the version. */
   newIds: number[];
   /** Plots that existed in sde.DEFAULT and the version changes (retired, reshaped or edited). */
@@ -108,7 +108,7 @@ async function successorsInVersion(token: string, schema: LayerSchema, version: 
  * saved. A new plot without a parent has no lineage: it comes from the version's differences, which can lag
  * a save by a few seconds, so an empty answer is asked again briefly.
  */
-async function workInVersion(token: string, schema: LayerSchema, version: VersionRef, entry: LedgerEntry): Promise<VersionWork> {
+export async function workInVersion(token: string, schema: LayerSchema, version: VersionRef, entry: LedgerEntry): Promise<VersionWork> {
   let changes = await versionChanges(token, version);
   const lineage = await successorsInVersion(token, schema, version, entry.objectIds);
   if (lineage) return { newIds: lineage, changedIds: changes.updates };

@@ -383,7 +383,12 @@ export async function approveTransaction(token: string, transactionId: string, i
  */
 async function endDateUpdates(token: string, schema: LayerSchema, entry: LedgerEntry, version: VersionRef, approvedAt: Date): Promise<Attributes[]> {
   const field = plotField(schema, "end_date");
-  if (!field || entry.Transaction_Type === "CorrectBoundaries" || !entry.objectIds.length) return [];
+  if (entry.Transaction_Type === "CorrectBoundaries" || !entry.objectIds.length) return [];
+  if (!field) {
+    // Not an error (the approval goes on), but nothing can be stored: the API still reports end_date to LAIS.
+    logger.warn({ transactionId: entry.Transaction_ID }, "LAIS approval: the Parcel layer has no end_date field, so the end date of the replaced parcel is NOT stored in GIS (add an end_date date field to the layer)");
+    return [];
+  }
   const oid = schema.objectIdField;
   const replaced = await query(token, `${oid} IN (${entry.objectIds.join(",")}) AND ${schema.fields.retiredBy} IS NOT NULL`, [oid, field], version.name);
   const value = schema.fieldTypes[field] === "esriFieldTypeDate" ? approvedAt.getTime() : approvedAt.toISOString();

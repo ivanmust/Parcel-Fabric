@@ -13,6 +13,9 @@ import { listTransactions, transactionStatus } from "../domain/transaction-queri
 import { ChangesError, versionChanges } from "../domain/version-changes.js";
 import { approveTransaction, DecisionError, rejectTransaction } from "../domain/approval.js";
 import { editingDoneEnabled } from "../domain/editing-done.js";
+import { buildParcelPreview, PreviewError } from "../domain/parcel-preview.js";
+import { renderParcelPreviewSvg } from "../domain/parcel-preview-svg.js";
+import { EditingDoneError } from "../models/editing-done.model.js";
 import { parseDecisionBody, parseListQuery } from "../domain/request-validators.js";
 
 type Outcome = "success" | "failure";
@@ -127,6 +130,27 @@ export class LaisTransactionsService {
       if (error instanceof ChangesError) throw laisError(error.status, error.message, "Transaction_ID", error.code);
       throw gisFailure(error, id, "changes");
     }
+  }
+
+  /** The picture of a transaction: the parent parcel(s) before the change, the resulting parcels after it, with their UPIs. Read-only. */
+  async parcelPreview(transactionId: string, format: string | undefined) {
+    const id = transactionId.trim();
+    const wanted = (format ?? "json").trim().toLowerCase();
+    if (wanted !== "json" && wanted !== "svg") throw laisError(400, "format must be json or svg.", "format", "INVALID_FORMAT", "Use ?format=json (default, with the svg inside) or ?format=svg (the image alone).");
+    let preview;
+    try {
+      preview = await withServiceToken((token) => buildParcelPreview(token, id));
+    } catch (error) {
+      if (error instanceof PreviewError) throw laisError(error.status, error.message, "Transaction_ID", error.code, "If the submission returned case=No, correct the errors and resubmit.");
+      if (error instanceof EditingDoneError) throw laisError(error.status, error.message, "Transaction_ID", error.code.toUpperCase());
+      throw gisFailure(error, id, "parcel preview");
+    }
+    const svg = renderParcelPreviewSvg(preview);
+    if (wanted === "svg") return { kind: "svg" as const, svg };
+    const children = preview.child_parcels.length;
+    const message =
+      preview.state === "awaiting_edit" ? "Parent parcel(s) only: the GIS editor has not saved the work yet." : preview.state === "closed" ? "The transaction's version was closed without posting." : `Parcel preview: ${preview.parent_parcels.length} parcel(s) before, ${children} after.`;
+    return { kind: "json" as const, body: laisSuccess(message, { ...preview, svg }) };
   }
 
   /** The registrar approved the work (the latest one, or the event_id given): GIS assigns the UPIs, posts, and answers them by parcel_ref. */

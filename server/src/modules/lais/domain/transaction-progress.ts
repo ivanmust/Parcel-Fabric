@@ -2,7 +2,7 @@ import { logger } from "../../../common/logging/logger.js";
 import { arcgisPost } from "../../../common/arcgis/arcgis-client.js";
 import { sql, sqlList, textOrNull, unique } from "../../../common/utils/sql.js";
 import { putEntry } from "../repositories/ledger.repository.js";
-import { plotShapes, queryPlots, relatedPlots, type LayerSchema, type Optional } from "../repositories/plot-layer.repository.js";
+import { plotField, plotShapes, queryPlots, relatedPlots, type LayerSchema, type Optional } from "../repositories/plot-layer.repository.js";
 import type { VersionRef } from "../repositories/version.repository.js";
 import type { Completion, LedgerEntry } from "../models/ledger-entry.model.js";
 import type { Attributes, LaisParcel, LaisRecord, LaisResult, LaisWarning, Stage } from "../models/transaction.model.js";
@@ -71,12 +71,13 @@ export async function detectCompletion(token: string, schema: LayerSchema, entry
 const textOf = textOrNull;
 
 /** The result parcels with their attributes as they are now in sde.DEFAULT. */
-async function buildResult(token: string, schema: LayerSchema, c: Completion): Promise<LaisResult> {
+async function buildResult(token: string, schema: LayerSchema, c: Completion, approvedAt: string | null): Promise<LaisResult> {
   const f = schema.fields;
   const o = schema.optional;
   const oid = schema.objectIdField;
   const ids = unique([...c.parcelObjectIds, ...c.retiredObjectIds]);
-  const outFields = unique([oid, f.upi, f.retiredBy, ...Object.values(o).flat(), ...(schema.editDateField ? [schema.editDateField] : [])]);
+  const endDateField = plotField(schema, "end_date");
+  const outFields = unique([oid, f.upi, f.retiredBy, ...Object.values(o).flat(), ...(schema.editDateField ? [schema.editDateField] : []), ...(endDateField ? [endDateField] : [])]);
   const rows = ids.length ? await queryPlots(token, schema, `${oid} IN (${ids.join(",")})`, undefined, outFields, ids.length) : [];
   const byId = new Map(rows.map((r) => [Number(r[oid]), r]));
   const pick = (list: number[]) => list.map((id) => byId.get(id)).filter((a): a is Attributes => !!a);
@@ -115,11 +116,13 @@ async function buildResult(token: string, schema: LayerSchema, c: Completion): P
   }
 
   const edits = schema.editDateField ? rows.map((a) => a[schema.editDateField!]).filter((v): v is number => typeof v === "number") : [];
+  const completedAt = edits.length ? new Date(Math.max(...edits)).toISOString() : null;
   return {
     parcels,
-    retired_parcels: pick(c.retiredObjectIds).map((a) => ({ UPI: value(a, f.upi) })),
+    // A parcel's end_date: what GIS stored on it, else when the registrar approved, else when the change was posted.
+    retired_parcels: pick(c.retiredObjectIds).map((a) => ({ UPI: value(a, f.upi), end_date: (endDateField ? toIso(a[endDateField]) : null) ?? approvedAt ?? completedAt })),
     records,
-    completed_at: edits.length ? new Date(Math.max(...edits)).toISOString() : null,
+    completed_at: completedAt,
     detected_at: c.detectedAt,
   };
 }
@@ -146,7 +149,8 @@ function warningsFor(entry: LedgerEntry, result: LaisResult): LaisWarning[] {
 export async function describeEntry(token: string, schema: LayerSchema, entry: LedgerEntry, version: VersionRef | null, postedRows: Attributes[]): Promise<LaisRecord> {
   const completion = entry.completion ?? (await detectCompletion(token, schema, entry, postedRows));
   const stage: Stage = completion ? "Posted" : entry.versionName && !version ? "Closed" : "InReview";
-  const result = completion ? await buildResult(token, schema, completion) : null;
+  const approvedAt = entry.approval?.status === "approved" ? entry.approval.approvedAt : null;
+  const result = completion ? await buildResult(token, schema, completion, approvedAt) : null;
   const { updated_at: _previous, ...view } = { ...entryRecord(entry, stage), result, warnings: result ? warningsFor(entry, result) : [] };
   let current = entry;
   // LAIS was told InReview when it submitted, so a first report that still says so is not a change.

@@ -63,8 +63,11 @@ export class TransactionResultDto {
   @ApiProperty({ type: [ResultParcelDto] })
   parcels!: ResultParcelDto[];
 
-  @ApiProperty({ example: [{ UPI: "1/02/13/02/1001" }] })
-  retired_parcels!: Array<{ UPI: string | null }>;
+  @ApiProperty({
+    example: [{ UPI: "1/02/13/02/1001", end_date: "2026-11-24T10:00:00.000Z" }],
+    description: "end_date: when the parcel's life ended. GIS's end_date field when the layer has one, else the registrar's approval time, else the time the change was posted.",
+  })
+  retired_parcels!: Array<{ UPI: string | null; end_date: string | null }>;
 
   @ApiProperty({ example: [{ name: "SUBV-LAIS-SUB-2026-00125-20261124", recorded_date: "2026-11-24T10:00:00.000Z" }] })
   records!: Array<{ name: string | null; recorded_date: string | null }>;
