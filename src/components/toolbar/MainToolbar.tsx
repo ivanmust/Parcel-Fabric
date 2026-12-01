@@ -5,6 +5,7 @@ import { useApp } from "../../stores/appStore";
 import { useEditing } from "../../stores/editingStore";
 import type { MapTool } from "../../types/app";
 import { versionSession } from "../../gis/version-management/versionSession";
+import { commandProblem } from "../../gis/version-management/transactionScope";
 
 interface ToolDef {
   id: string;
@@ -71,6 +72,8 @@ export function MainToolbar() {
   // Re-render when licence / version state changes (used by canEditCurrentVersion).
   useEditing((s) => s.advancedEditing);
   useEditing((s) => s.current);
+  useEditing((s) => s.transactionScope);
+  useEditing((s) => s.transactionScopeError);
 
   const editing = session === "editing";
   const canEditRole = !!user?.permissions.includes("features:edit");
@@ -86,6 +89,11 @@ export function MainToolbar() {
       if (!canEditRole) return "Your role does not include editing";
       if (!editing) return "Start editing first";
       if (busy) return busy;
+      // A LAIS transaction's version allows only the transaction's own kind of edit.
+      if (id === "create" || id === "modify" || id === "split" || id === "merge" || id === "delete") {
+        const notInTransaction = commandProblem(id);
+        if (notInTransaction) return notInTransaction;
+      }
       switch (id) {
         case "split":
           return oneLayer && selCount === 1 ? null : "Select exactly one line or polygon";

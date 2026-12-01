@@ -5,7 +5,8 @@ import { useEditing, type ActiveRecord } from "../../stores/editingStore";
 import { useApp } from "../../stores/appStore";
 import { describeArcGISError } from "../../services/arcgis/serviceMetadata";
 import { audit } from "../../services/audit/audit";
-import { prepareLaisRecord } from "../../services/lais/laisRecords";
+import { prepareLaisRecord, type LaisRecordPlan } from "../../services/lais/laisRecords";
+import { activeScope } from "../version-management/transactionScope";
 import { asShownOnMap, hasField, sqlString } from "../layers/query";
 
 /** Fabric layers whose new features should carry the active record in `createdbyrecord`. */
@@ -97,11 +98,11 @@ export const recordService = {
    * in this edit session only when the version does not have it yet. Any other version: nothing happens and
    * the editor keeps making records by hand. Returns the record, or null.
    */
-  async ensureLaisRecord(versionName: string): Promise<RecordRow | null> {
+  async ensureLaisRecord(versionName: string, known?: LaisRecordPlan | null): Promise<RecordRow | null> {
     useEditing.getState().patch({ autoRecordFor: null });
     const layer = recordsLayer();
     if (!layer || useEditing.getState().session !== "editing") return null;
-    const plan = await prepareLaisRecord(versionName);
+    const plan = known ?? (await prepareLaisRecord(versionName));
     if (!plan.lais_transaction || !plan.record) return null;
 
     await layer.load();
@@ -133,6 +134,12 @@ export const recordService = {
 
   /** Set (or clear) the active record; new fabric features get it in `createdbyrecord`. */
   setActive(record: ActiveRecord | null) {
+    // A LAIS transaction's version is edited under its own record only.
+    const scope = activeScope();
+    if (scope && record?.name !== scope.recordName) {
+      useApp.getState().notify("warning", "Record locked", `This version belongs to the ${scope.type} transaction ${scope.transactionId}: its record${scope.recordName ? ` (${scope.recordName})` : ""} is the only one that can be active.`);
+      return;
+    }
     useEditing.getState().patch({ activeRecord: record });
     for (const info of layerRegistry.all()) {
       if (!info.fabricRole || !RECORD_STAMPED_ROLES.has(info.fabricRole)) continue;

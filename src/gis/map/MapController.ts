@@ -24,6 +24,7 @@ import { versionSession } from "../version-management/versionSession";
 import { asShownOnMap } from "../layers/query";
 import { installServiceMetadataFixes } from "../layers/serviceMetadataFixes";
 import { installUpiGuard } from "../parcel-fabric/upiGuard";
+import { installTransactionGuard } from "../version-management/transactionGuard";
 
 /** Kigali, used only until the service extent is known. */
 const FALLBACK_CENTER: [number, number] = [30.0606, -1.9536];
@@ -111,6 +112,8 @@ export class MapController {
     installServiceMetadataFixes(cfg.services.featureServer.replace(/\/FeatureServer$/i, ""));
     // UPI rules for every parcel attribute edit (form, table, app code): checked before applyEdits is sent.
     installUpiGuard(cfg.services.featureServer);
+    // A LAIS transaction's version only takes edits of the transaction's type, on its UPIs.
+    installTransactionGuard(cfg.services.featureServer);
     log("info", "layers", "Loading Parcel Fabric FeatureServer metadata…", cfg.services.featureServer);
     try {
       const { group, tables, serviceJson, parcelLayerJson } = await loadParcelFeatureService(

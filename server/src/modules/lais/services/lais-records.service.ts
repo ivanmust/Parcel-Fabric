@@ -15,11 +15,15 @@ export interface StartEditingRecord {
   /** False: the version is not a LAIS transaction's version, so the editor makes records by hand as before. */
   lais_transaction: boolean;
   transaction_id: string | null;
+  /** Subdivision, Merge, CorrectBoundaries or CreatePlot: the only kind of edit the editor may make in this version. */
+  transaction_type: string | null;
+  /** The parcels the transaction was started for: the only existing parcels the editor may change in this version. */
+  upis: string[];
   /** The Records row to have in the version: its name and the transaction fields, by the table's field names. */
   record: { name: string; attributes: Record<string, unknown> } | null;
 }
 
-const NOT_LAIS: StartEditingRecord = { lais_transaction: false, transaction_id: null, record: null };
+const NOT_LAIS: StartEditingRecord = { lais_transaction: false, transaction_id: null, transaction_type: null, upis: [], record: null };
 
 function versionNameOf(body: unknown): string {
   const raw = body && typeof body === "object" ? (body as Record<string, unknown>).version_name : undefined;
@@ -43,7 +47,8 @@ export class LaisRecordsService {
       if (!entry) return NOT_LAIS;
       const schema = await withServiceToken((token) => layerSchema(token));
       const row = recordFor(schema, entry, { name: entry.versionName! });
-      if (!row) return { lais_transaction: true, transaction_id: entry.Transaction_ID, record: null };
+      const transaction = { lais_transaction: true, transaction_id: entry.Transaction_ID, transaction_type: entry.Transaction_Type, upis: [...entry.UPIs] };
+      if (!row) return { ...transaction, record: null };
       void writeAudit({
         username: user.username,
         appRole: user.appRole,
@@ -54,7 +59,7 @@ export class LaisRecordsService {
         ip: info.ip,
         requestId: info.requestId,
       }).catch(() => undefined);
-      return { lais_transaction: true, transaction_id: entry.Transaction_ID, record: { name: String(row.attributes[row.nameField]), attributes: row.attributes } };
+      return { ...transaction, record: { name: String(row.attributes[row.nameField]), attributes: row.attributes } };
     } catch (error) {
       if (error instanceof HttpError) throw error;
       if (error instanceof LaisConfigurationError) {

@@ -14,6 +14,7 @@ import { createSnappingOptions } from "../editing/snapping";
 import { editorBridge } from "../editing/editorBridge";
 import { selectionService } from "../selection/selectionService";
 import { parcelFabricService } from "./parcelFabricService";
+import { assertParcelOperation } from "../version-management/transactionScope";
 
 /** Each end of the drawn line is lengthened this much, so an end snapped onto the boundary still cuts through it. */
 const END_OVERSHOOT_M = 0.05;
@@ -65,6 +66,7 @@ class ManualSplit {
     const view = ctrl.view;
     if (!view) throw new Error("The map is not ready.");
     parcelFabricService.requireSplitReady();
+    await assertParcelOperation("manual-split", [objectId]);
     await ensureProjection();
     const parcel = await parcelFabricService.editableGeometry(objectId);
     const shown = project(parcel, view.spatialReference);

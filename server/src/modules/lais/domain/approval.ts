@@ -341,6 +341,10 @@ export async function approveTransaction(token: string, transactionId: string, i
         if (Object.keys(change).length) updates.push({ [oid]: row![oid], ...change });
       }
 
+      // The approval moment is also the end of the replaced parcels' life: written in the same session as the UPIs.
+      const approvedAt = new Date();
+      updates.push(...(await endDateUpdates(token, schema, entry, version, approvedAt)));
+
       try {
         await writeAndPost(token, version, updates);
       } catch (error) {
@@ -354,7 +358,7 @@ export async function approveTransaction(token: string, transactionId: string, i
         await putEntry({ ...entry, approval: { ...attempt, lastError: "Posted, but the new parcels are not all in sde.DEFAULT with their UPIs" } }, { keepUpdatedAt: true });
         throw new ArcGisError("The version was posted but the new parcels are not all in sde.DEFAULT with their UPIs");
       }
-      const approved: Approval = { ...attempt, status: "approved", approvedAt: new Date().toISOString() };
+      const approved: Approval = { ...attempt, status: "approved", approvedAt: approvedAt.toISOString() };
       await putEntry({ ...entry, approval: approved });
       logger.info({ transactionId, eventId: done.eventId, cell, upis: upis.map((u) => u.UPI), by: input.approvedBy }, "LAIS approval: UPIs assigned and version posted");
       void writeAudit({
@@ -370,6 +374,20 @@ export async function approveTransaction(token: string, transactionId: string, i
     // Numbering and posting in one cell happen one approval at a time, so two never take the same number.
     return cell ? withLock(`upi-cell:${cell}`, run) : run();
   });
+}
+
+/**
+ * end_date = the approval timestamp, on the parcels this transaction replaced (retired in the version
+ * by a subdivision or merge) that have no end_date yet. A boundary correction keeps its parcel current,
+ * so it ends nothing; a layer without an end_date field is left alone.
+ */
+async function endDateUpdates(token: string, schema: LayerSchema, entry: LedgerEntry, version: VersionRef, approvedAt: Date): Promise<Attributes[]> {
+  const field = plotField(schema, "end_date");
+  if (!field || entry.Transaction_Type === "CorrectBoundaries" || !entry.objectIds.length) return [];
+  const oid = schema.objectIdField;
+  const replaced = await query(token, `${oid} IN (${entry.objectIds.join(",")}) AND ${schema.fields.retiredBy} IS NOT NULL`, [oid, field], version.name);
+  const value = schema.fieldTypes[field] === "esriFieldTypeDate" ? approvedAt.getTime() : approvedAt.toISOString();
+  return replaced.filter((r) => r[field] == null).map((r) => ({ [oid]: r[oid], [field]: value }));
 }
 
 /** True when every parcel is current in sde.DEFAULT with the given UPI. */

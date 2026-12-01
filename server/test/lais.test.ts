@@ -68,6 +68,7 @@ const FIELDS = [
   { name: "last_edited_date", type: "esriFieldTypeDate" },
   { name: "last_edited_user" },
   { name: "editing_status", domain: { codedValues: [{ code: "Edits done", name: "Edits done" }] } },
+  { name: "end_date", type: "esriFieldTypeDate" },
 ];
 const RECORD_FIELDS = [
   { name: "objectid" }, { name: "name" }, { name: "recordeddate" }, { name: "globalid" }, { name: "transaction_id" },
@@ -1094,6 +1095,8 @@ describe("start editing: the record of a LAIS version", () => {
     assert.equal(r.status, 200, JSON.stringify(r.body));
     assert.equal(r.body.lais_transaction, true);
     assert.equal(r.body.transaction_id, valid.Transaction_ID);
+    assert.equal(r.body.transaction_type, "Subdivision", "the editor is limited to this kind of edit");
+    assert.deepEqual(r.body.upis, [valid.UPI], "and to the parcels the transaction was started for");
     assert.equal(r.body.record.name, "SUBV-LAIS-SUB-2026-00125-20261124");
     assert.deepEqual(r.body.record.attributes, {
       name: "SUBV-LAIS-SUB-2026-00125-20261124",
@@ -1121,7 +1124,7 @@ describe("start editing: the record of a LAIS version", () => {
     await submit(valid);
     const r = await startEditing({ version_name: "gisa@esri_rw.MY-OWN-VERSION" });
     assert.equal(r.status, 200);
-    assert.deepEqual(r.body, { lais_transaction: false, transaction_id: null, record: null });
+    assert.deepEqual(r.body, { lais_transaction: false, transaction_id: null, transaction_type: null, upis: [], record: null });
   });
 
   test("version_name is required; viewers cannot call it", async () => {
@@ -1623,6 +1626,10 @@ describe("registrar's decision (LAIS → GIS): approve assigns UPIs and posts; r
     const r = await decide("approve", { event_id: eventId, approved_by: "registrar.one" });
     assert.equal(r.status, 200, JSON.stringify(r.body));
     assert.equal(r.body.success, true);
+    // end_date = the approval timestamp, on the replaced parcel only (not on the new ones)
+    assert.equal(fake.plots.get(1)!.end_date, Date.parse(r.body.data.approval.approved_at));
+    assert.equal(fake.plots.get(11)!.end_date, undefined);
+    assert.equal(fake.plots.get(12)!.end_date, undefined);
     // 9009 is the highest number in cell 1/02/13/02 (current and historic parcels)
     assert.deepEqual(r.body.data.approval.upis, [{ parcel_ref: "{G-11}", UPI: "1/02/13/02/9010" }, { parcel_ref: "{G-12}", UPI: "1/02/13/02/9011" }]);
     assert.deepEqual([r.body.data.approval.status, r.body.data.approval.approved_by, r.body.data.approval.cell], ["approved", "registrar.one", "1/02/13/02"]);

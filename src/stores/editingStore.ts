@@ -1,5 +1,7 @@
 import { create } from "zustand";
 import type { VersionIdentifier, VersionInfo } from "@arcgis/core/versionManagement/support/jsonTypes.js";
+import type { TransactionScope } from "../gis/version-management/transactionRules";
+import type { LaisRecordPlan } from "../services/lais/laisRecords";
 
 export type SessionState = "unavailable" | "reading" | "starting" | "editing" | "stopping";
 
@@ -58,6 +60,15 @@ interface EditingState {
   activeRecord: ActiveRecord | null;
   /** The transaction whose record was made and activated automatically on Start editing (a LAIS version); the New record button is hidden. */
   autoRecordFor: string | null;
+  /**
+   * The LAIS transaction the current version belongs to (null for any other version): its edits are limited
+   * to the transaction's type and UPIs (see transactionScope). Read when the version is switched to.
+   */
+  transactionScope: TransactionScope | null;
+  /** The record plan the scope was read with, so starting the edit session does not ask the server again. */
+  transactionPlan: LaisRecordPlan | null;
+  /** Set when the version looks like a LAIS transaction's but the transaction could not be read: editing stays off. */
+  transactionScopeError: string | null;
   history: EditHistoryEntry[];
   selection: SelectionSummary[];
   selectionMode: SelectionMode;
@@ -95,6 +106,9 @@ export const useEditing = create<EditingState>((set, get) => ({
   busy: null,
   activeRecord: null,
   autoRecordFor: null,
+  transactionScope: null,
+  transactionPlan: null,
+  transactionScopeError: null,
   history: [],
   selection: [],
   selectionMode: "new",

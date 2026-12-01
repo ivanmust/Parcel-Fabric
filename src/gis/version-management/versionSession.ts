@@ -10,6 +10,9 @@ import { getMapController } from "../map/MapController";
 import { useEditing, isDefaultVersion } from "../../stores/editingStore";
 import { useApp, hasPermission } from "../../stores/appStore";
 import { isLaisVersionName } from "./laisVersions";
+import { isKnownType } from "./transactionRules";
+import { resetSessionAdds } from "./transactionScope";
+import { prepareLaisRecord } from "../../services/lais/laisRecords";
 import { recordService } from "../parcel-fabric/recordService";
 import { arcgisError, describeArcGISError, fetchServiceJson } from "../../services/arcgis/serviceMetadata";
 import { audit } from "../../services/audit/audit";
@@ -214,6 +217,7 @@ class VersionSession {
     const { current, session, pendingEdits } = this.store;
     if (!current || current.guid === target.guid) return;
     if (session === "editing" && pendingEdits > 0) throw new Error("Save or discard your edits before switching versions.");
+    const hadScope = !!this.store.transactionScope;
     await this.run(`Switching to ${target.name}`, async () => {
       if (session === "editing") await this.stopEditing(false, { silent: true });
       // A version cannot be left while this session holds a lock on it: the edit
@@ -229,10 +233,48 @@ class VersionSession {
       useApp.getState().setActiveVersionName(target.name);
       getMapController().clearHighlight();
       getMapController().view?.selectionManager.clear();
+      await this.loadTransactionScope(target, hadScope);
       this.store.addHistory({ kind: "version", action: `Switched to ${target.name}`, ok: true });
       useApp.getState().notify("success", "Version changed", `Now reading ${target.name}`);
       audit("version.switch", "success", target.name, { from: current.name });
     });
+  }
+
+  /**
+   * A LAIS transaction's version is for that transaction only: read its type and UPIs now, so every edit in the
+   * version can be held to them (transactionScope). The record of the previous transaction does not carry over.
+   * If the version looks like a LAIS transaction's but the transaction can't be read, editing stays off: an
+   * unreadable limit is treated as the strictest one.
+   */
+  private async loadTransactionScope(target: VersionIdentifier, hadScope: boolean): Promise<void> {
+    this.store.patch({ transactionScope: null, transactionPlan: null, transactionScopeError: null });
+    resetSessionAdds();
+    // A record belongs to one version: the one active before is not this version's.
+    if (hadScope || isLaisVersionName(target.name)) recordService.setActive(null);
+    if (!isLaisVersionName(target.name)) return;
+    try {
+      const plan = await prepareLaisRecord(target.name);
+      if (!plan.lais_transaction) return; // a version someone named like one: no transaction, no limits
+      if (!plan.transaction_id || !isKnownType(plan.transaction_type) || !Array.isArray(plan.upis)) {
+        throw new Error("the server did not say which kind of transaction this is (is the API up to date?)");
+      }
+      this.store.patch({
+        transactionPlan: plan,
+        transactionScope: {
+          versionGuid: target.guid,
+          versionName: target.name,
+          transactionId: plan.transaction_id,
+          type: plan.transaction_type,
+          upis: plan.upis,
+          recordName: plan.record?.name ?? null,
+        },
+      });
+      useApp.getState().log("info", "versions", `${target.name} is the ${plan.transaction_type} transaction ${plan.transaction_id}: editing is limited to it`, plan.upis.join(", "));
+    } catch (e) {
+      const message = `The LAIS transaction of ${target.name} could not be read (${describeArcGISError(e)}), so editing it is switched off. Switch to the version again to retry.`;
+      this.store.patch({ transactionScopeError: message });
+      useApp.getState().notify("warning", "Transaction not read", message);
+    }
   }
 
   async createVersion(name: string, access: "private" | "protected" | "public", description: string): Promise<VersionIdentifier> {
@@ -282,6 +324,7 @@ class VersionSession {
       };
     if (isDefaultVersion(this.store) && app.user.appRole !== "ADMINISTRATOR")
       return { ok: false, reason: "Edit in a named version. Only administrators may edit the default version." };
+    if (this.store.transactionScopeError) return { ok: false, reason: this.store.transactionScopeError };
     return { ok: true };
   }
 
@@ -324,7 +367,9 @@ class VersionSession {
     this.store.patch({ autoRecordFor: null });
     if (!isLaisVersionName(versionName)) return;
     try {
-      await recordService.ensureLaisRecord(versionName);
+      // The transaction was read when the version was switched to; do not ask the server again.
+      const { transactionScope, transactionPlan } = this.store;
+      await recordService.ensureLaisRecord(versionName, transactionScope?.versionName === versionName ? transactionPlan : null);
     } catch (e) {
       this.store.patch({ autoRecordFor: null });
       useApp.getState().log("warning", "records", "Could not create the record for this transaction automatically; create or pick one by hand", describeArcGISError(e));
@@ -344,7 +389,10 @@ class VersionSession {
       window.removeEventListener("beforeunload", beforeUnload);
       this.store.addHistory({ kind: "session", action: save ? `Saved ${pending} edit(s) and stopped editing` : `Discarded ${pending} edit(s) and stopped editing`, ok: true });
       audit(save ? "edit-session.save" : "edit-session.discard", "success", current.name, { pending });
-      if (!save) this.refreshLayers();
+      if (!save) {
+        resetSessionAdds();
+        this.refreshLayers();
+      }
       if (!opts.silent) useApp.getState().notify("success", save ? "Edits saved" : "Edits discarded", `${pending} edit(s) in ${current.name}`);
     } catch (e) {
       this.store.patch({ session: "editing" });

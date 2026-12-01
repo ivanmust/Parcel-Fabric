@@ -13,6 +13,9 @@ import { parcelFabricService, type TopologyProblem } from "../../gis/parcel-fabr
 import { getMapController } from "../../gis/map/MapController";
 import { useAsyncAction } from "../../hooks/useAsyncAction";
 import { ErrorNotice } from "../common/ErrorNotice";
+import { editorLayerFlags } from "../../gis/version-management/transactionScope";
+import { zoomToTransactionParcels } from "../../gis/version-management/openVersion";
+import { isKnownType, scopeApplies, TYPE_SUMMARY, type TransactionType } from "../../gis/version-management/transactionRules";
 
 export function EditingPanel() {
   useLayerRegistryVersion();
@@ -30,15 +33,21 @@ export function EditingPanel() {
   const check = versionSession.canEditCurrentVersion();
 
   // Editor configuration from live layer metadata.
+  const scope = useEditing((s) => s.transactionScope);
   const layerInfos = useMemo(
     () =>
       layerRegistry
         .all()
         .filter((i) => i.kind === "feature")
-        // Parcels are retired or deleted through the Parcel Fabric (toolbar Delete), not by the Editor.
-        .map((i) => ({ layer: i.layer, enabled: isLayerEditable(i), deleteEnabled: i.fabricRole !== "parcel-polygon" })),
+        .map((i) => {
+          // In a LAIS transaction's version the Editor offers only what the transaction allows (and each edit is checked again before it is sent).
+          const limits = editorLayerFlags(i);
+          if (limits) return { layer: i.layer, ...limits, enabled: isLayerEditable(i) && limits.enabled };
+          // Parcels are retired or deleted through the Parcel Fabric (toolbar Delete), not by the Editor.
+          return { layer: i.layer, enabled: isLayerEditable(i), deleteEnabled: i.fabricRole !== "parcel-polygon" };
+        }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [layerRegistry.getVersion()],
+    [layerRegistry.getVersion(), scope, current?.guid],
   );
   const snappingOptions = useMemo(
     () => createSnappingOptions(),
@@ -120,6 +129,7 @@ export function EditingPanel() {
           )}
         </section>
 
+        <TransactionCard />
         {recordsLayer() && <ActiveRecordCard editing={editing} />}
         {!!layerRegistry.byRole("parcel-polygon") && <ParcelFabricCard key={current?.guid} />}
 
@@ -155,6 +165,48 @@ export function EditingPanel() {
         </div>
       )}
     </calcite-panel>
+  );
+}
+
+/** The LAIS transaction this version is for, and what it allows: nothing else in the version can be edited. */
+function TransactionCard() {
+  const scope = useEditing((s) => s.transactionScope);
+  const failed = useEditing((s) => s.transactionScopeError);
+  const current = useEditing((s) => s.current);
+  const { busy, error, run } = useAsyncAction();
+  if (failed)
+    return (
+      <calcite-notice open kind="danger" scale="s" icon="exclamation-mark-triangle">
+        <div slot="title">LAIS transaction not read</div>
+        <div slot="message">{failed}</div>
+      </calcite-notice>
+    );
+  if (!scope || !scopeApplies(scope, current?.guid)) return null;
+  const known = isKnownType(scope.type);
+  return (
+    <section className="svc-card" id="transaction-card">
+      <div className="ps-row space">
+        <strong style={{ fontSize: 13 }}>LAIS transaction</strong>
+        <calcite-chip scale="s" kind={known ? "brand" : "neutral"} label="Transaction type">
+          {scope.type}
+        </calcite-chip>
+      </div>
+      <div className="kv">
+        <div className="k">Transaction</div>
+        <div className="mono" style={{ overflowWrap: "anywhere" }}>{scope.transactionId}</div>
+        <div className="k">{scope.upis.length > 1 ? "UPIs" : "UPI"}</div>
+        <div className="mono" style={{ overflowWrap: "anywhere" }}>{scope.upis.length ? scope.upis.join(", ") : "none (a new plot)"}</div>
+        <div className="k">Allowed</div>
+        <div style={{ fontSize: 12.5 }}>{known ? TYPE_SUMMARY[scope.type as TransactionType] : "Nothing: the transaction type is not recognised."}</div>
+      </div>
+      <div className="muted" style={{ fontSize: 12 }}>Every other parcel, and every other kind of edit, is refused in this version.</div>
+      {scope.upis.length > 0 && (
+        <calcite-button scale="s" appearance="outline" icon-start="zoom-to-object" loading={!!busy || undefined} onClick={() => void run(() => zoomToTransactionParcels(scope), "Zooming")}>
+          Zoom to the parcel
+        </calcite-button>
+      )}
+      <ErrorNotice message={error} />
+    </section>
   );
 }
 
@@ -320,6 +372,8 @@ function ParcelFabricCard() {
 function ActiveRecordCard({ editing }: { editing: boolean }) {
   const active = useEditing((s) => s.activeRecord);
   const autoRecordFor = useEditing((s) => s.autoRecordFor);
+  // A LAIS transaction's version is edited under its own record only.
+  const locked = useEditing((s) => !!s.transactionScope && scopeApplies(s.transactionScope, s.current?.guid));
   const [query, setQuery] = useState("");
   const [rows, setRows] = useState<RecordRow[] | null>(null);
   const [creating, setCreating] = useState(false);
@@ -359,7 +413,8 @@ function ActiveRecordCard({ editing }: { editing: boolean }) {
     <section className="svc-card">
       <div className="ps-row space">
         <strong style={{ fontSize: 13 }}>Active parcel record</strong>
-        {active && <calcite-action icon="x" text="Clear active record" scale="s" onClick={() => recordService.setActive(null)} />}
+        {active && !locked && <calcite-action icon="x" text="Clear active record" scale="s" onClick={() => recordService.setActive(null)} />}
+        {active && locked && <calcite-icon icon="lock" scale="s" text-label="Locked to the LAIS transaction" />}
       </div>
       {active ? (
         <div>
@@ -378,7 +433,7 @@ function ActiveRecordCard({ editing }: { editing: boolean }) {
         oncalciteInputTextInput={(e) => setQuery((e.target as HTMLElement & { value: string }).value)}
       />
       {rows && rows.length > 0 && (
-        <calcite-list label="Records" scale="s" style={{ maxHeight: 180, overflow: "auto" }}>
+        <calcite-list label="Records" scale="s" selection-mode="single-persist" style={{ maxHeight: 180, overflow: "auto" }}>
           {rows.map((r) => (
             <calcite-list-item
               key={r.objectId}
@@ -387,6 +442,7 @@ function ActiveRecordCard({ editing }: { editing: boolean }) {
                 .filter(Boolean)
                 .join(" · ")}
               onClick={() => recordService.setActive({ objectId: r.objectId, globalId: r.globalId, name: r.name })}
+              selected={active?.globalId === r.globalId || undefined}
             >
               {active?.globalId === r.globalId && <calcite-icon slot="content-end" icon="check" scale="s" />}
             </calcite-list-item>
@@ -399,8 +455,14 @@ function ActiveRecordCard({ editing }: { editing: boolean }) {
           Created automatically from LAIS transaction {autoRecordFor}. It is the active record for this version.
         </div>
       )}
+      {locked && (
+        <div className="muted" style={{ fontSize: 12 }}>
+          Locked: this version belongs to a LAIS transaction, so its own record is the only one that can be active.
+        </div>
+      )}
       {editing &&
         !autoRecordFor &&
+        !locked &&
         (creating ? (
           <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
             <calcite-label scale="s" style={{ margin: 0 }}>

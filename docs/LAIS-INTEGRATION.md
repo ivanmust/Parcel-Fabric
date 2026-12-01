@@ -90,6 +90,23 @@ The approval flow agreed with LAIS on 2026-11-26:
 
 Code: [editing-done.ts](../server/src/modules/lais/domain/editing-done.ts), [lais-editing.controller.ts](../server/src/modules/lais/controllers/lais-editing.controller.ts) (`/api/lais-editing`, signed-in editors or the API key), [src/components/dialogs/EditingDoneDialog.tsx](../src/components/dialogs/EditingDoneDialog.tsx).
 
+## Editing a transaction's version in the web app
+
+**Switch to this version** (Version Manager, or LAIS transactions ▸ Open version) does the whole start in one go: switches to the version, closes the version windows, goes to the map, zooms to the transaction's UPI(s) and selects them, starts editing (which creates the Parcel Fabric record named after the version), makes that record the active one (the Editing panel lists it, locked) and leaves the editor ready. A version that is not a LAIS transaction's only switches and closes the window.
+
+**What the editor may do there** is limited to the transaction, in the editor and again before every edit is sent to ArcGIS (so the Editor's forms, the attribute table and the Parcel Fabric dialogs are all held to it). The type and UPIs come from `POST /api/lais-records/start-editing` (`transaction_type`, `upis`), read when the version is switched to.
+
+| Transaction type | The only edit allowed | On |
+|---|---|---|
+| Subdivision | Divide (by area, width or a drawn line) | the transaction's UPI; the parts it creates can be divided again |
+| Merge | Merge | the transaction's UPIs |
+| CorrectBoundaries | Change (shape, attributes) | the transaction's UPIs and their lines and points |
+| CreatePlot | Create new parcels (and delete or change what the transaction created) | new parcels |
+
+Whatever the type, the parcels the transaction's own record created (the parts, the merged parcel, a new plot) may be given their UPI and attributes. Everything else is refused with a message naming the parcel or the operation, and nothing is sent to the server: another UPI, a Merge in a Subdivision, retiring or deleting parcels (except a CreatePlot's own), editing the Records table other than the transaction's own record, changing the active record. Each refusal is audited as `lais.edit-refused`. If the version looks like a LAIS transaction's but the transaction cannot be read (API down, or an API that does not send `transaction_type`), editing it stays switched off rather than unlimited. Versions that are not a LAIS transaction's are not limited.
+
+Code: [transactionRules.ts](../src/gis/version-management/transactionRules.ts) (the rules, unit-tested), [transactionScope.ts](../src/gis/version-management/transactionScope.ts) and [transactionGuard.ts](../src/gis/version-management/transactionGuard.ts) (enforcement), [openVersion.ts](../src/gis/version-management/openVersion.ts) (the switch workflow).
+
 ## Plot layer fields written (inside the version, `attributes` mode only)
 
 | Field | Value |

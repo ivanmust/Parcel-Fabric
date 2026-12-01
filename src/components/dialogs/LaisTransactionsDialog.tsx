@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import type { VersionInfo } from "@arcgis/core/versionManagement/support/jsonTypes.js";
 import { versionSession } from "../../gis/version-management/versionSession";
 import { isLaisVersion } from "../../gis/version-management/laisVersions";
+import { openVersion as switchAndStartEditing } from "../../gis/version-management/openVersion";
 import { useEditing } from "../../stores/editingStore";
 import { useApp } from "../../stores/appStore";
 import { describeStatus, listLaisTransactions, type LaisTransactionSummary } from "../../services/lais/editingDone";
@@ -51,7 +52,8 @@ export function LaisTransactionsDialog({ open, onClose }: { open: boolean; onClo
     setWorkingGuid(v.versionIdentifier.guid);
     setError(null);
     try {
-      await versionSession.switchTo(v.versionIdentifier);
+      // Switch, close the windows, go to the map, zoom to the UPI, and start editing under the transaction's record.
+      await switchAndStartEditing(v.versionIdentifier);
     } catch (e) {
       setError((e as Error).message);
     } finally {

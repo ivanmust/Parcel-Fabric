@@ -7,12 +7,19 @@ import { editorBridge, isEditorWorkflowActive } from "../gis/editing/editorBridg
 import type { MapTool } from "../types/app";
 import { parcelFabricService } from "../gis/parcel-fabric/parcelFabricService";
 import { manualSplit } from "../gis/parcel-fabric/manualSplit";
+import { layerRegistry } from "../gis/layers/layerRegistry";
+import { assertParcelOperation, commandProblem } from "../gis/version-management/transactionScope";
 import { isLaisVersionName } from "../gis/version-management/laisVersions";
 import { sendEditingDoneAfterSave } from "../services/lais/editingDoneOnSave";
 import { afterSaveNotice, type AfterSaveOutcome } from "../services/lais/editingDoneNotice";
 
 const onlyParcelsSelected = (selection: { layerKey: string }[]) =>
   selection.length === 1 && parcelFabricService.isParcelLayer(selection[0]!.layerKey);
+
+const selectedParcelIds = () => {
+  const info = layerRegistry.byRole("parcel-polygon");
+  return info ? selectionService.getIds(info) : [];
+};
 
 /** Commands that need a confirmation dialog are raised as events and handled by <EditCommandDialogs/>. */
 export function requestConfirm(kind: "delete-selected" | "discard" | "stop-editing" | "start-default") {
@@ -134,19 +141,31 @@ export function runCommand(id: string): void {
       void guarded("Modify", () => editorBridge.modify());
       break;
     // Parcels are split and merged with Parcel Fabric operations (lineage kept); other layers use the Editor.
+    // In a LAIS transaction's version only the transaction's own kind of edit, on its UPIs, gets this far.
     case "split":
-      if (onlyParcelsSelected(ed.selection)) ed.patch({ divideParcelOpen: true });
+      if (onlyParcelsSelected(ed.selection))
+        void guarded("Split", async () => {
+          await assertParcelOperation("divide", selectedParcelIds());
+          useEditing.getState().patch({ divideParcelOpen: true });
+        });
       else void guarded("Split", () => editorBridge.split());
       break;
     case "merge":
-      if (onlyParcelsSelected(ed.selection)) ed.patch({ mergeParcelsOpen: true });
+      if (onlyParcelsSelected(ed.selection))
+        void guarded("Merge", async () => {
+          await assertParcelOperation("merge", selectedParcelIds());
+          useEditing.getState().patch({ mergeParcelsOpen: true });
+        });
       else void guarded("Merge", () => editorBridge.merge());
       break;
-    case "delete":
+    case "delete": {
+      const notAllowed = commandProblem("delete");
       if (!editing) app.notify("warning", "Delete", "Start editing first.");
       else if (!ed.selection.length) app.notify("warning", "Delete", "Select the features to delete first.");
+      else if (notAllowed) app.notify("warning", "Delete", notAllowed);
       else requestConfirm("delete-selected");
       break;
+    }
     case "versions":
       ed.patch({ versionDialogOpen: true });
       break;

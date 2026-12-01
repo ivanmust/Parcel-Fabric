@@ -5,6 +5,7 @@ import { useEditing } from "../../stores/editingStore";
 import { layerRegistry, type ServiceLayerInfo } from "../layers/layerRegistry";
 import { selectionService } from "../selection/selectionService";
 import { asShownOnMap } from "../layers/query";
+import { assertEditorWorkflow } from "../version-management/transactionScope";
 
 /** The subset of the arcgis-editor element API used by the application. */
 export interface EditorElement extends HTMLElement {
@@ -74,6 +75,7 @@ function singleLayerSelection(): { info: ServiceLayerInfo; ids: number[] } {
 
 export const editorBridge = {
   async create() {
+    await assertEditorWorkflow("create", undefined, []);
     const el = await whenEditor();
     await el.startCreateFeaturesWorkflowAtFeatureTypeSelection();
   },
@@ -85,6 +87,7 @@ export const editorBridge = {
     if (!sel.length) return el.startUpdateWorkflowAtFeatureSelection();
     const { info, ids } = singleLayerSelection();
     if (ids.length > 200) throw new Error("Modify at most 200 features at once.");
+    await assertEditorWorkflow("modify", info, ids);
     const features = await queryFull(info.layer, ids);
     if (features.length === 1) await el.startUpdateWorkflowAtFeatureEdit(features[0]!);
     else await el.startUpdateFeaturesWorkflow(features);
@@ -93,6 +96,7 @@ export const editorBridge = {
   async editFeature(layerKey: string, objectId: number) {
     const info = layerRegistry.get(layerKey);
     if (!isLayerEditable(info)) throw new Error("This layer is not editable.");
+    await assertEditorWorkflow("modify", info, [objectId]);
     const el = await whenEditor();
     const [feature] = await queryFull(info!.layer, [objectId]);
     if (!feature) throw new Error("Feature not found.");
@@ -104,6 +108,7 @@ export const editorBridge = {
     if (ids.length !== 1) throw new Error("Select exactly one feature to split.");
     if (!["esriGeometryPolygon", "esriGeometryPolyline"].includes(info.geometryType ?? ""))
       throw new Error("Only line and polygon features can be split.");
+    await assertEditorWorkflow("split", info, ids);
     const el = await whenEditor();
     const [feature] = await queryFull(info.layer, ids);
     await el.startSplitFeatureWorkflow(feature!, {});
@@ -113,6 +118,7 @@ export const editorBridge = {
     const { info, ids } = singleLayerSelection();
     if (ids.length < 2) throw new Error("Select at least two features in the same layer to merge.");
     if (ids.length > 100) throw new Error("Merge at most 100 features at once.");
+    await assertEditorWorkflow("merge", info, ids);
     const el = await whenEditor();
     const features = await queryFull(info.layer, ids);
     await el.startMergeFeaturesWorkflow(features, {});

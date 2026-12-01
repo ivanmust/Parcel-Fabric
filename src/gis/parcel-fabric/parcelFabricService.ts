@@ -19,6 +19,7 @@ import { useEditing, isDefaultVersion } from "../../stores/editingStore";
 import { useApp } from "../../stores/appStore";
 import { arcgisError, fetchServiceJson } from "../../services/arcgis/serviceMetadata";
 import { LOCATION_FIELDS, UPI_PATTERN } from "./upi";
+import { activeScope, assertOperation, assertParcelOperation, withOperation } from "../version-management/transactionScope";
 import { mergeAdjacencyProblem } from "./adjacency";
 import { DIRTY_AREA_EXPLANATION, explainTopologyError, parcelsAtError, type TopologyErrorExplanation } from "./topologyErrors";
 
@@ -359,6 +360,7 @@ export const parcelFabricService = {
     if (!name) throw new Error("Enter the UPI (name) of the new parcel.");
     const info = parcelLayer();
     const record = requireRecord();
+    await assertParcelOperation("merge", objectIds);
     const parents = await readParcels(objectIds);
     if (parents.length !== objectIds.length) throw new Error("Some selected parcels are historic or no longer exist. Reselect current parcels.");
     const notNeighbours = await this.checkMergeNeighbours(objectIds);
@@ -392,6 +394,7 @@ export const parcelFabricService = {
     if (!Number.isInteger(opts.parts) || opts.parts < 2 || opts.parts > 100) throw new Error("Number of parts must be a whole number from 2 to 100.");
     if (!Number.isFinite(opts.bearing) || opts.bearing < 0 || opts.bearing >= 360) throw new Error("Bearing must be between 0 and 360 degrees.");
     if (opts.option !== "ProportionalArea" && !(opts.areaOrWidth > 0)) throw new Error("Enter the area (m²) or width (m) of each part.");
+    await assertParcelOperation("divide", [objectId]);
     const [parcel] = await readParcels([objectId]);
     if (!parcel) throw new Error("The selected parcel is historic or no longer exists.");
     const recordType = await checkRecordType("Subdivision");
@@ -429,6 +432,7 @@ export const parcelFabricService = {
     if (!objectIds.length) throw new Error("Select the parcels to retire.");
     const info = parcelLayer();
     const record = requireRecord();
+    await assertParcelOperation("retire", objectIds);
     const parcels = await readParcels(objectIds);
     if (parcels.length !== objectIds.length) throw new Error("Some selected parcels are already historic or no longer exist. Reselect current parcels.");
     const result = await callServer(`${serviceUrls().fabric}/updateParcelHistory`, {
@@ -447,6 +451,7 @@ export const parcelFabricService = {
   async deletePermanently(objectIds: number[]): Promise<{ moment?: number }> {
     if (!objectIds.length) throw new Error("Select the parcels to delete.");
     const info = parcelLayer();
+    await assertParcelOperation("delete-own", objectIds);
     const parcels = await readParcels(objectIds);
     if (parcels.length !== objectIds.length) throw new Error("Some selected parcels are historic or no longer exist. Reselect current parcels.");
     const result = await callServer(`${serviceUrls().fabric}/deleteParcels`, {
@@ -541,6 +546,7 @@ export const parcelFabricService = {
 
   /** Throws unless a manual split can run now (named-version edit session, active record). */
   requireSplitReady() {
+    assertOperation("manual-split");
     requireFabricSession();
     requireRecord();
   },
@@ -571,12 +577,13 @@ export const parcelFabricService = {
     const [[parent], [original], geometry] = await Promise.all([readParcels([objectId]), sessionRows(info, { objectIds: [objectId], outFields: ["*"] }), this.editableGeometry(objectId)]);
     if (!parent || !original) throw new Error("The selected parcel is historic or no longer exists.");
     if (JSON.stringify(geometry.rings) !== JSON.stringify(drawnOn.rings)) throw new Error("The parcel changed after the line was drawn. Draw it again.");
+    await assertParcelOperation("manual-split", [objectId]);
     const recordType = await checkRecordType("Subdivision");
 
     const attributes: Record<string, unknown> = { createdbyrecord: record.globalId };
     if (hasField(layer, "isseed")) attributes.isseed = 0;
     for (const f of LOCATION_FIELDS) if (hasField(layer, f)) attributes[f] = original[f] ?? null;
-    const added = (await layer.applyEdits({ addFeatures: [new Graphic({ geometry: part, attributes })] })).addFeatureResults[0];
+    const added = (await withOperation("manual-split", () => layer.applyEdits({ addFeatures: [new Graphic({ geometry: part, attributes })] }))).addFeatureResults[0];
     if (!added || added.error || typeof added.objectId !== "number") throw new Error(added?.error?.message ?? "The server did not add the new part.");
     const partId = added.objectId;
 
@@ -594,7 +601,7 @@ export const parcelFabricService = {
       });
     } catch (e) {
       // Nothing was clipped: take the added part out again.
-      const undone = await layer.applyEdits({ deleteFeatures: [{ objectId: partId }] as never }).then((r) => !r.deleteFeatureResults[0]?.error, () => false);
+      const undone = await withOperation("manual-split", () => layer.applyEdits({ deleteFeatures: [{ objectId: partId }] as never })).then((r) => !r.deleteFeatureResults[0]?.error, () => false);
       throw new Error(`${(e as Error).message}${undone ? "" : " The new part could not be removed again: use Discard."}`, { cause: e });
     }
     versionSession.recordServerOperation("Split parcel (manual)", clipped, { record: record.name, parcel: parent.name });
@@ -661,7 +668,9 @@ export const parcelFabricService = {
   /** Current parcels in an area whose UPI (name) is empty or not in the UPI format (max 50). */
   async parcelsWithoutUpi(area: Extent): Promise<number[]> {
     const info = parcelLayer();
-    const rows = await sessionRows(info, { where: "retiredbyrecord IS NULL", geometry: area, outFields: [info.layer.objectIdField, "name"] });
+    // In a LAIS transaction only the parcels its own record created may be given a UPI.
+    const own = activeScope() ? ` AND createdbyrecord = ${sqlString(useEditing.getState().activeRecord?.globalId ?? "")}` : "";
+    const rows = await sessionRows(info, { where: `retiredbyrecord IS NULL${own}`, geometry: area, outFields: [info.layer.objectIdField, "name"] });
     return rows
       .filter((r) => !UPI_PATTERN.test(String(r.name ?? "")))
       .map((r) => r[info.layer.objectIdField] as number)
