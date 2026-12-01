@@ -68,7 +68,7 @@ export interface RejectionView {
 export const rejectionView = (r: Rejection): RejectionView => ({ event_id: r.eventId, rejected_by: r.rejectedBy, rejected_at: r.at, reason: r.reason });
 
 /** The editing-done event a decision is about, or why there is none to decide on. */
-function decidable(entry: LedgerEntry | undefined, transactionId: string, eventId: string) {
+function decidable(entry: LedgerEntry | undefined, transactionId: string, eventId?: string) {
   if (!entry) throw new DecisionError(404, "NOT_FOUND", `No LAIS transaction ${transactionId} is recorded in GIS.`);
   if (entry.approval?.status === "approved") {
     throw new DecisionError(409, "ALREADY_APPROVED", `This transaction was already approved (${entry.approval.approvedAt}) and posted; nothing was changed. Its UPIs are in data.`, { approval: approvalView(entry.approval) });
@@ -77,7 +77,8 @@ function decidable(entry: LedgerEntry | undefined, transactionId: string, eventI
   if (!done || done.status !== "delivered") {
     throw new DecisionError(409, "NOT_SUBMITTED", "GIS has not sent this transaction's work for approval yet (Editing done). Wait for the editing-done notification.");
   }
-  if (eventId.toLowerCase() !== done.eventId.toLowerCase()) {
+  // No event_id means "the latest work GIS sent"; one that is given must be that work.
+  if (eventId && eventId.toLowerCase() !== done.eventId.toLowerCase()) {
     throw new DecisionError(409, "EVENT_MISMATCH", `event_id is not the latest work GIS sent for this transaction. Decide on event ${done.eventId}.`, { latest_event_id: done.eventId });
   }
   const rejected = (entry.rejections ?? []).find((r) => r.eventId === done.eventId);
@@ -165,11 +166,15 @@ async function highestInView(token: string, schema: LayerSchema, cell: string, g
   return highest;
 }
 
-/** The cell for the new UPIs: the one LAIS named, else the parents' cell, else the one the parcels' cell name is used with. */
+/**
+ * The cell for the new UPIs: always the parents' cell (the UPI prefix of the parent parcels), whatever
+ * "cell" LAIS sent. LAIS's "cell" is used only when the parents cannot decide (several cells, or no
+ * parent), then the cell the parcels' cell name is used with.
+ */
 async function cellFor(token: string, schema: LayerSchema, payload: EditingDoneBody, chosen: string | undefined, version: string): Promise<string> {
-  if (chosen) return chosen;
   const parents = unique(payload.parent_parcels.map((p) => p.UPI).filter((u): u is string => !!u && UPI_PATTERN.test(u)).map(prefixOf)).sort();
   if (parents.length === 1) return parents[0]!;
+  if (chosen) return chosen;
   if (parents.length > 1) {
     throw new DecisionError(409, "CELL_REQUIRED", `The parcels are in several cells (${parents.join(", ")}). Approve again with "cell" set to the one the new UPIs belong to.`, { cells: parents });
   }
@@ -218,7 +223,7 @@ async function writeAndPost(token: string, version: VersionRef, updates: Attribu
   }
 }
 
-export async function approveTransaction(token: string, transactionId: string, input: { eventId: string; approvedBy: string; cell?: string }): Promise<ApprovalView> {
+export async function approveTransaction(token: string, transactionId: string, input: { eventId?: string; approvedBy: string; cell?: string }): Promise<ApprovalView> {
   return withLock(transactionId.toLowerCase(), async () => {
     const found = await getEntry(transactionId);
     const done = decidable(found, transactionId, input.eventId);
@@ -227,9 +232,6 @@ export async function approveTransaction(token: string, transactionId: string, i
       throw new DecisionError(409, "ALREADY_POSTED", "This transaction's change is already in the official data (posted in GIS without approval). Nothing was changed.");
     }
     const previous = entry.approval;
-    if (previous && input.cell && previous.cell && input.cell !== previous.cell && previous.upis.some((u) => u.assigned)) {
-      throw new DecisionError(409, "CELL_ALREADY_CHOSEN", `An earlier attempt already numbered the new UPIs in cell ${previous.cell}. Approve again without "cell" or with that cell.`, { approval: approvalView(previous) });
-    }
     // An earlier attempt may have posted and then failed before recording it (crash, verification
     // read): if its new parcels are in sde.DEFAULT with the planned UPIs, the approval is complete.
     if (previous?.status === "approving" && previous.eventId === done.eventId && previous.upis.length && NEW_UPIS.has(entry.Transaction_Type)) {

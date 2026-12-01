@@ -361,6 +361,30 @@ class VersionSession {
     });
   }
 
+  /**
+   * Save, run `afterSave` while no edit session is open, then keep editing. ArcGIS will not let the server
+   * read a version (differences) while this browser holds its edit lock, so work that needs the saved
+   * version (the LAIS "Editing done" notification) must run in the gap. The edit session is always
+   * restarted, even when `afterSave` throws.
+   */
+  async saveThen<T>(afterSave: () => Promise<T>): Promise<T> {
+    return this.run("Saving", async () => {
+      await this.stopEditing(true);
+      let result: T | undefined;
+      let failure: unknown = null;
+      let failed = false;
+      try {
+        result = await afterSave();
+      } catch (e) {
+        failed = true;
+        failure = e;
+      }
+      await this.startEditing();
+      if (failed) throw failure;
+      return result as T;
+    });
+  }
+
   /** Discard everything since the last save and keep editing. */
   async discard(): Promise<void> {
     await this.run("Discarding", async () => {

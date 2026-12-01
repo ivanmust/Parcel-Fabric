@@ -1611,7 +1611,7 @@ describe("registrar's decision (LAIS → GIS): approve assigns UPIs and posts; r
     cfg.LAIS_EDITING_DONE = "true";
     r = await decide("approve", { approved_by: 5, extra: 1, cell: "1/2" });
     assert.equal(r.status, 422);
-    assert.deepEqual(codes(r.body).sort(), ["INVALID_CELL", "INVALID_TYPE", "REQUIRED", "UNKNOWN_FIELD"]);
+    assert.deepEqual(codes(r.body).sort(), ["INVALID_CELL", "INVALID_TYPE", "UNKNOWN_FIELD"]);
     r = await decide("reject", { event_id: "not-a-uuid", rejected_by: "registrar.one" });
     assert.deepEqual(codes(r.body).sort(), ["INVALID_EVENT_ID", "REQUIRED"]);
     assert.equal(gisCalls("/reconcile").length, 0);
@@ -1766,11 +1766,19 @@ describe("registrar's decision (LAIS → GIS): approve assigns UPIs and posts; r
     assert.equal(fake.plots.get(11), undefined);
   });
 
-  test("LAIS may choose the cell; numbering then starts in that cell", async () => {
+  test("the new UPIs follow the parent UPI's cell, not the cell in the request body", async () => {
     const eventId = await ready();
     const r = await decide("approve", { event_id: eventId, approved_by: "r", cell: "1/02/13/05" });
     assert.equal(r.status, 200, JSON.stringify(r.body));
-    assert.deepEqual(r.body.data.approval.upis.map((u: any) => u.UPI), ["1/02/13/05/1", "1/02/13/05/2"]);
+    assert.deepEqual(r.body.data.approval.upis.map((u: any) => u.UPI), ["1/02/13/02/9010", "1/02/13/02/9011"]);
+    assert.equal(r.body.data.approval.cell, "1/02/13/02");
+  });
+
+  test("event_id is optional on approve: the latest work GIS sent is approved", async () => {
+    await ready();
+    const r = await decide("approve", { approved_by: "r" });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.deepEqual(r.body.data.approval.upis.map((u: any) => u.UPI), ["1/02/13/02/9010", "1/02/13/02/9011"]);
   });
 
   test("two approvals in the same cell at once never get the same numbers; the same approval twice at once posts once", async () => {

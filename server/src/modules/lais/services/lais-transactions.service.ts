@@ -129,18 +129,18 @@ export class LaisTransactionsService {
     }
   }
 
-  /** The registrar approved the work (event_id): GIS assigns the UPIs, posts, and answers them by parcel_ref. */
+  /** The registrar approved the work (the latest one, or the event_id given): GIS assigns the UPIs, posts, and answers them by parcel_ref. */
   async approve(transactionId: string, body: unknown, info: RequestInfo) {
     if (!editingDoneEnabled()) throw flowNotEnabled();
     const id = transactionId.trim();
-    const { value, errors } = parseDecisionBody(body, { event_id: 36, approved_by: 100 }, { cell: 20 });
+    const { value, errors } = parseDecisionBody(body, { approved_by: 100 }, { event_id: 36, cell: 20 });
     if (errors.length) {
       this.audit(info, "lais.transaction.approve", id, "failure", { code: "VALIDATION_FAILED", errors: errors.map((e) => e.code) });
       throw validationFailed(errors);
     }
     let approval;
     try {
-      approval = await withServiceToken((token) => approveTransaction(token, id, { eventId: value.event_id!, approvedBy: value.approved_by!, cell: value.cell }));
+      approval = await withServiceToken((token) => approveTransaction(token, id, { eventId: value.event_id, approvedBy: value.approved_by!, cell: value.cell }));
     } catch (error) {
       if (error instanceof DecisionError) {
         this.audit(info, "lais.transaction.approve", id, "failure", { code: error.code, event_id: value.event_id, approved_by: value.approved_by });

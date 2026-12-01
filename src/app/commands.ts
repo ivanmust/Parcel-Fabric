@@ -9,7 +9,7 @@ import { parcelFabricService } from "../gis/parcel-fabric/parcelFabricService";
 import { manualSplit } from "../gis/parcel-fabric/manualSplit";
 import { isLaisVersionName } from "../gis/version-management/laisVersions";
 import { sendEditingDoneAfterSave } from "../services/lais/editingDoneOnSave";
-import { afterSaveNotice } from "../services/lais/editingDoneNotice";
+import { afterSaveNotice, type AfterSaveOutcome } from "../services/lais/editingDoneNotice";
 
 const onlyParcelsSelected = (selection: { layerKey: string }[]) =>
   selection.length === 1 && parcelFabricService.isParcelLayer(selection[0]!.layerKey);
@@ -29,15 +29,24 @@ async function guarded(label: string, fn: () => Promise<unknown>) {
 
 /** Save; on a LAIS transaction's version, then tell LAIS the work is done (Editing done). */
 async function saveAndSendEditingDone(versionName: string | null) {
-  await versionSession.save();
   const lais = useApp.getState().config?.features?.laisEditingDone && isLaisVersionName(versionName);
-  if (!lais || !versionName) return;
-  try {
-    const notice = afterSaveNotice(await sendEditingDoneAfterSave(versionName));
-    if (notice) useApp.getState().notify(notice.kind, notice.title, notice.message);
-  } catch (e) {
-    useApp.getState().notify("warning", "Saved, but Editing done failed", (e as Error).message);
+  if (!lais || !versionName) {
+    await versionSession.save();
+    return;
   }
+  // The server reads the saved version, which it cannot do while this browser holds the edit lock:
+  // send between the save and the restart of the edit session.
+  const outcome = await versionSession.saveThen(
+    async (): Promise<AfterSaveOutcome> => {
+      try {
+        return await sendEditingDoneAfterSave(versionName);
+      } catch (e) {
+        return { kind: "failed", transactionId: versionName, message: (e as Error).message };
+      }
+    },
+  );
+  const notice = afterSaveNotice(outcome);
+  if (notice) useApp.getState().notify(notice.kind, notice.title, notice.message);
 }
 
 /** Every toolbar button and keyboard shortcut dispatches through here. */
