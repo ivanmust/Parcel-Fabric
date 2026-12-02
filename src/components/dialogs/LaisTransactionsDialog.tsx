@@ -5,7 +5,7 @@ import { isLaisVersion } from "../../gis/version-management/laisVersions";
 import { openVersion as switchAndStartEditing } from "../../gis/version-management/openVersion";
 import { useEditing } from "../../stores/editingStore";
 import { useApp } from "../../stores/appStore";
-import { describeStatus, listLaisTransactions, type LaisTransactionSummary } from "../../services/lais/editingDone";
+import { adoptLaisVersion, describeStatus, listLaisTransactions, type LaisTransactionSummary } from "../../services/lais/editingDone";
 import { EditingDoneDialog } from "./EditingDoneDialog";
 
 /**
@@ -27,12 +27,15 @@ export function LaisTransactionsDialog({ open, onClose }: { open: boolean; onClo
   const [error, setError] = useState<string | null>(null);
   const [transactions, setTransactions] = useState<Map<string, LaisTransactionSummary>>(new Map());
   const [editingDoneFor, setEditingDoneFor] = useState<LaisTransactionSummary | null>(null);
+  const [adoptingGuid, setAdoptingGuid] = useState<string | null>(null);
+  const [loaded, setLoaded] = useState(false);
 
   const loadTransactions = useCallback(async () => {
     if (!enabled || !canEdit) return;
     try {
       const r = await listLaisTransactions();
       setTransactions(new Map(r.transactions.map((t) => [t.version_name.toLowerCase(), t])));
+      setLoaded(true);
     } catch (e) {
       setError((e as Error).message);
     }
@@ -58,6 +61,20 @@ export function LaisTransactionsDialog({ open, onClose }: { open: boolean; onClo
       setError((e as Error).message);
     } finally {
       setWorkingGuid(null);
+    }
+  };
+
+  // A LAIS version this server did not record: rebuild its record from the version (nothing is changed in GIS).
+  const registerVersion = async (v: VersionInfo) => {
+    setAdoptingGuid(v.versionIdentifier.guid);
+    setError(null);
+    try {
+      await adoptLaisVersion(v.versionIdentifier.name);
+      await loadTransactions();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setAdoptingGuid(null);
     }
   };
 
@@ -123,7 +140,7 @@ export function LaisTransactionsDialog({ open, onClose }: { open: boolean; onClo
                         ? "Send a revision to LAIS (only if you changed the work)"
                         : "Editing done: send to LAIS";
               return (
-                <calcite-list-item key={v.versionIdentifier.guid} label={v.versionIdentifier.name} description={status ? `${v.description ?? ""} · ${status.label}` : (v.description ?? "")}>
+                <calcite-list-item key={v.versionIdentifier.guid} label={v.versionIdentifier.name} description={status ? `${v.description ?? ""} · ${status.label}` : enabled && loaded && !tx ? `${v.description ?? ""} · Not recorded on this server` : (v.description ?? "")}>
                   {isCurrent && (
                     <calcite-chip slot="content-end" kind="brand" scale="s" label="Current version">
                       Current
@@ -145,6 +162,15 @@ export function LaisTransactionsDialog({ open, onClose }: { open: boolean; onClo
                     disabled={isCurrent || !!workingGuid || loading || undefined}
                     onClick={() => void openVersion(v)}
                   />
+                  {enabled && loaded && !tx && canEdit && (
+                    <calcite-action
+                      slot="actions-end"
+                      icon="link"
+                      text={adoptingGuid === v.versionIdentifier.guid ? "Registering…" : "Register this version on this server (needed before Editing done: LAIS sent it to another server)"}
+                      disabled={!!adoptingGuid || undefined}
+                      onClick={() => void registerVersion(v)}
+                    />
+                  )}
                   {enabled && tx && canEdit && (
                     <calcite-action
                       slot="actions-end"

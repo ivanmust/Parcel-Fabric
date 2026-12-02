@@ -43,7 +43,7 @@ Object.assign(process.env, {
 
 type Attrs = Record<string, unknown>;
 interface Call { url: string; params: Record<string, string>; referer: string | null }
-interface FakeVersion { name: string; guid: string; access: string; saved: Map<number, Attrs>; pending: Map<number, Attrs> | null }
+interface FakeVersion { name: string; guid: string; access: string; saved: Map<number, Attrs>; pending: Map<number, Attrs> | null; description?: string }
 
 const FIELDS = [
   { name: "objectid" }, { name: "name" }, { name: "transaction_id", length: 50 },
@@ -268,12 +268,12 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
     return json({ features, ...(geometry ? { spatialReference: { wkid: 32735 } } : {}) });
   }
   if (url === `${VMS}/versionInfos`) {
-    return json({ versions: fake.versions.filter((v) => v.name.startsWith(`${params.ownerFilter}.`)).map((v) => ({ versionName: v.name, versionGuid: v.guid, access: v.access })) });
+    return json({ versions: fake.versions.filter((v) => v.name.startsWith(`${params.ownerFilter}.`)).map((v) => ({ versionName: v.name, versionGuid: v.guid, access: v.access, description: v.description })) });
   }
   if (url === `${VMS}/create`) {
     const name = `${OWNER}.${params.versionName}`;
     if (fake.versions.some((v) => v.name.toLowerCase() === name.toLowerCase())) return json({ error: { code: 500, message: "Version already exists" } });
-    const v: FakeVersion = { name, guid: `{${crypto.randomUUID().toUpperCase()}}`, access: params.accessPermission!, saved: new Map(), pending: null };
+    const v: FakeVersion = { name, guid: `{${crypto.randomUUID().toUpperCase()}}`, access: params.accessPermission!, saved: new Map(), pending: null, description: params.description };
     fake.versions.push(v);
     return json({ success: true, versionInfo: { versionName: v.name, versionGuid: v.guid, access: v.access } });
   }
@@ -2227,6 +2227,91 @@ describe("parcel preview: the parent before the change and the resulting parcels
     assert.doesNotMatch(svg, /<script>/);
     assert.match(svg, /X&lt;script&gt;&quot;&amp;/);
     assert.match(svg, /^<svg /);
+  });
+});
+
+describe("a LAIS version this server has no record of (LAIS submitted to another copy of the API): rebuild the record, then Editing done", () => {
+  const VERSION = `${OWNER}.SUBV-LAIS-SUB-2026-00125-20261124`;
+  const editing = async (p: string, init: RequestInit = {}) => {
+    const res = await fetch(`${base.replace(/\/lais$/, "/lais-editing")}${p}`, { ...init, headers: { Authorization: "Bearer editor-token", "Content-Type": "application/json", ...client() } });
+    return { status: res.status, body: (await res.json()) as Record<string, any> };
+  };
+  const adopt = (body: unknown) => editing("/transactions/adopt", { method: "POST", body: JSON.stringify(body) });
+  const listed = async () => ((await editing("/transactions")).body.transactions as Array<Record<string, any>>).map((t) => t.Transaction_ID);
+
+  beforeEach(async () => {
+    cfg.LAIS_WRITE_MODE = "version-only";
+    cfg.LAIS_EDITING_DONE = "true";
+    assert.equal((await submit(valid)).status, 201);
+    await resetLais(); // the version stays in GIS; this server's ledger forgets it
+  });
+
+  test("the editor cannot see it before; after adopting it is recorded from the version's name and description, and GIS is not changed", async () => {
+    assert.deepEqual(await listed(), []);
+    fake.calls = [];
+    const r = await adopt({ version_name: "SUBV-LAIS-SUB-2026-00125-20261124" });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.deepEqual(r.body, { adopted: true, transaction: { Transaction_ID: valid.Transaction_ID, Transaction_Type: "Subdivision", UPIs: [valid.UPI], version_name: VERSION } });
+    assert.deepEqual(await listed(), [valid.Transaction_ID]);
+    assert.equal(gisCalls("/startEditing").length + gisCalls("/applyEdits").length + gisCalls("/create").length, 0, "nothing written in GIS");
+    // a repeat changes nothing; the full version name works too
+    const again = await adopt({ version_name: VERSION });
+    assert.deepEqual([again.status, again.body.adopted], [200, false]);
+    assert.deepEqual(await listed(), [valid.Transaction_ID]);
+  });
+
+  test("then Editing done works for it, with the transaction's type, id and version", async () => {
+    assert.equal((await adopt({ version_name: VERSION })).status, 200);
+    const v = fake.versions.find((x) => x.name === VERSION)!;
+    Object.assign(fake.plots.get(1)!, { size: 100, globalid: "{G-1}" });
+    v.saved.set(1, { retiredbyrecord: "{REC-1}" });
+    for (const id of [11, 12]) v.saved.set(id, { objectid: id, globalid: `{G-${id}}`, name: null, createdbyrecord: "{REC-1}", size: 50 });
+    fake.versionRecords.set(VERSION, [{ globalid: "{REC-1}", name: VERSION.split(".")[1] }]);
+    const done = await editing(`/transactions/${valid.Transaction_ID}/editing-done`, { method: "POST", body: "{}" });
+    assert.equal(done.status, 200, JSON.stringify(done.body));
+    const sent = fake.webhook.calls[0]!.body;
+    assert.deepEqual([sent.Transaction_ID, sent.Transaction_Type, sent.version_name], [valid.Transaction_ID, "Subdivision", VERSION]);
+    assert.deepEqual(sent.parent_parcels.map((p: any) => p.UPI), [valid.UPI]);
+  });
+
+  test("when LAIS later sends the same transaction here it is recognised, not refused as another transaction", async () => {
+    assert.equal((await adopt({ version_name: VERSION })).status, 200);
+    const r = await submit(valid);
+    assert.deepEqual([r.status, codes(r.body)], [409, ["ALREADY_RECORDED"]]);
+    assert.equal(r.body.data.version_name, VERSION);
+    assert.equal(fake.versions.length, 1, "no second version");
+  });
+
+  test("not adopted: unknown version, a version that is not LAIS's, the parcel no longer current, the flow switched off", async () => {
+    let r = await adopt({ version_name: "SUBV-NO-SUCH-20261124" });
+    assert.deepEqual([r.status, r.body.error.code], [404, "version_not_found"]);
+    fake.versions.push({ name: `${OWNER}.edits00001`, guid: "{X}", access: "private", saved: new Map(), pending: null, description: "my own edits" });
+    r = await adopt({ version_name: "edits00001" });
+    assert.deepEqual([r.status, r.body.error.code], [422, "not_a_lais_version"]);
+    r = await adopt({});
+    assert.deepEqual([r.status, r.body.error.code], [400, "invalid_version_name"]);
+    Object.assign(fake.plots.get(1)!, { retiredbyrecord: "{OTHER}" });
+    r = await adopt({ version_name: VERSION });
+    assert.equal(r.status, 422, JSON.stringify(r.body));
+    assert.equal(r.body.error.code, "parcel_not_available");
+    assert.deepEqual(await listed(), []);
+    cfg.LAIS_EDITING_DONE = "false";
+    r = await adopt({ version_name: VERSION });
+    assert.deepEqual([r.status, r.body.error.code], [503, "feature_disabled"]);
+  });
+
+  test("a Merge of several parcels: the description only names the first, so all the UPIs must be given", async () => {
+    const merge = { UPIs: ["1/02/13/02/1001", "1/02/13/02/3003"], Transaction_ID: "MRG-2", Transaction_Type: "Merge", Transaction_Date: "2026-11-26T10:00:00+02:00" };
+    assert.equal((await submit(merge)).status, 201);
+    await resetLais();
+    const name = "MERG-MRG-2-20261126";
+    let r = await adopt({ version_name: name });
+    assert.deepEqual([r.status, r.body.error.code], [422, "upis_required"]);
+    r = await adopt({ version_name: name, UPIs: ["1/02/13/02/1001"] });
+    assert.deepEqual([r.status, r.body.error.code], [422, "upis_required"]);
+    r = await adopt({ version_name: name, UPIs: ["1/02/13/02/3003", "1/02/13/02/1001"] });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.deepEqual([r.body.transaction.Transaction_Type, r.body.transaction.UPIs.length], ["Merge", 2]);
   });
 });
 

@@ -1,13 +1,7 @@
 import type { GeoJsonPolygon } from "../../../common/utils/geojson.js";
 import type { ParcelSummary } from "./editing-done.model.js";
 
-/**
- * Where the "after" side of the picture comes from:
- *  - `awaiting_edit`: the GIS editor has not saved the work in the transaction's version yet (only the parent is drawn);
- *  - `proposed`: the editor's saved work in the version; the new parcels may not have their UPIs yet;
- *  - `posted`: the change is in sde.DEFAULT; the parcels are the official ones with their UPIs;
- *  - `closed`: the version was removed without posting, so there is no "after".
- */
+
 export type PreviewState = "awaiting_edit" | "proposed" | "posted" | "closed";
 
 /**

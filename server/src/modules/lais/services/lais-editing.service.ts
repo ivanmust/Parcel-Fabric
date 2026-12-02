@@ -8,6 +8,7 @@ import type { RequestInfo } from "../../../common/http/request-info.js";
 import { EditingDoneError } from "../models/editing-done.model.js";
 import { LaisConfigurationError } from "../domain/gis-errors.js";
 import { ChangesError, versionChanges } from "../domain/version-changes.js";
+import { AdoptError, adoptVersion } from "../domain/adopt-version.js";
 import { editingDoneEnabled, previewEditingDone, requestEditingDone, transactionsForEditors, webhookConfigured } from "../domain/editing-done.js";
 
 
@@ -40,6 +41,36 @@ function editingFailure(error: unknown, transactionId: string, operation: string
 export class LaisEditingService {
   async list() {
     return { enabled: editingDoneEnabled(), configured: webhookConfigured(), transactions: await transactionsForEditors() };
+  }
+
+  /**
+   * A LAIS version this server did not record (LAIS submitted to another copy of the API): rebuild its record from the
+   * version's name and description so the editor can send Editing done. Nothing is changed in GIS.
+   */
+  async adopt(body: unknown, user: SessionUser, info: RequestInfo) {
+    requireEnabled();
+    const input = (body ?? {}) as { version_name?: unknown; UPIs?: unknown };
+    if (typeof input.version_name !== "string" || !input.version_name.trim() || input.version_name.length > 120) throw new HttpError(400, "version_name is required (the LAIS version, e.g. SUBV-TRN14885875-20261201)", "invalid_version_name");
+    const upis = input.UPIs;
+    if (upis !== undefined && (!Array.isArray(upis) || upis.length > 50 || upis.some((u) => typeof u !== "string" || u.length > 40))) throw new HttpError(400, "UPIs must be a list of UPIs", "invalid_upis");
+    const versionName = input.version_name.trim();
+    const audit = (outcome: "success" | "failure", target: string, details: Record<string, unknown>) =>
+      void writeAudit({ username: user.username, appRole: user.appRole, action: "lais.transaction.adopt", target, outcome, details, ip: info.ip, requestId: info.requestId }).catch(() => undefined);
+    try {
+      const { entry, adopted } = await withServiceToken((token) => adoptVersion(token, versionName, user.username, upis as string[] | undefined));
+      audit("success", entry.Transaction_ID, { version: entry.versionName, UPIs: entry.UPIs, adopted });
+      return {
+        adopted,
+        transaction: { Transaction_ID: entry.Transaction_ID, Transaction_Type: entry.Transaction_Type, UPIs: entry.UPIs, version_name: entry.versionName },
+      };
+    } catch (error) {
+      if (error instanceof AdoptError) {
+        audit("failure", versionName, { code: error.code, message: error.message });
+        throw new HttpError(error.status, error.message, error.code.toLowerCase());
+      }
+      audit("failure", versionName, { code: "GIS_ERROR" });
+      throw editingFailure(error, versionName, "adopt");
+    }
   }
 
   async changes(transactionId: string, withGeometry: boolean) {

@@ -12,7 +12,7 @@ import { describeEntry, detectCompletion } from "./transaction-progress.js";
 import { shortVersionName, versionNameFor } from "./version-naming.js";
 
 /** Lock key: checking that parcels are free and recording a new transaction happen one at a time. */
-const NEW_SUBMISSIONS = "\u0000new-submissions";
+export const NEW_SUBMISSIONS = "\u0000new-submissions";
 
 const USED_ELSEWHERE = "Transaction_ID has already been used for a different transaction. Use a new Transaction_ID; existing records are not overwritten.";
 const INCONSISTENT = "GIS holds different transactions under this Transaction_ID. Contact the GIS integration administrator.";

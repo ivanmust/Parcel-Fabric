@@ -37,6 +37,13 @@ export async function ownedVersions(token: string): Promise<Map<string, VersionR
   return versions;
 }
 
+/** The description the version was created with (a LAIS version's reads "LAIS Subdivision UPI … Transaction_ID"). */
+export async function versionDescription(token: string, version: VersionRef): Promise<string> {
+  const body = await arcgisPost(`${vmsUrl()}/versionInfos`, { ownerFilter: config.LAIS_ARCGIS_USERNAME }, token);
+  const found = ((body.versions ?? []) as Array<{ versionGuid?: string; description?: string }>).find((v) => v.versionGuid?.toLowerCase() === version.guid.toLowerCase());
+  return String(found?.description ?? "");
+}
+
 export async function findVersion(token: string, shortName: string): Promise<VersionRef | null> {
   return (await ownedVersions(token)).get(shortName.toLowerCase()) ?? null;
 }

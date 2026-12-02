@@ -71,6 +71,15 @@ How the API finds the change, reading sde.DEFAULT only, with no licence needed:
 - **`upi_status` of a resulting parcel:** `assigned` (GIS holds the UPI) · `planned` (reserved by the approval that is posting it) · `pending` (GIS assigns the UPI when the registrar approves; the picture says "UPI at approval"). So a parcel proposed by the editor has no UPI yet; after approve the same call shows the real ones.
 - **Errors:** `404 NOT_FOUND` (unknown Transaction_ID), `400 INVALID_FORMAT`, `409 VERSION_IN_USE` (the editor is saving: retry in a moment), `502` (GIS unavailable). `warnings[]` flags things like areas that do not add up, a subdivision with a single resulting parcel, or a CorrectBoundaries already posted (the original boundary is then no longer kept).
 
+## A LAIS version this server did not record
+
+The editors' send icon (LAIS transactions ▸ paper plane) only appears for transactions in this server's ledger (`server/data/lais/transactions.json`), which only `POST /api/lais/transactions` fills. If LAIS submitted to another copy of the API (or the ledger was lost), the version exists in GIS but this server has no record: the row shows "Not recorded on this server" and a **link icon** ("Register this version on this server"). It calls `POST /api/lais-editing/transactions/adopt` `{ "version_name", "UPIs"? }` (editors only; `LAIS_EDITING_DONE` on), which rebuilds the record from the version's own name (`{TYPE}-{CASE_NUMBER}-{DATE}`) and description (`LAIS {Type} UPI {first UPI}[ +n] {Transaction_ID}`), re-checks that the UPIs are current parcels, and changes nothing in GIS. After that the send icon works.
+
+- Only the **day** of the transaction is known (from the name); the time, offset and `Transaction_Status` LAIS sent are not kept by GIS. If LAIS later sends the same transaction here with the same type, UPIs and day, it is recognised (`409 ALREADY_RECORDED`).
+- A Merge or CorrectBoundaries over several parcels: the description names only the first UPI, so the request must carry all of them (`422 upis_required`).
+- Refused with `422 parcel_not_available` when a parcel is no longer current (already posted), `409 upi_in_transaction` when another open transaction holds it, `422 transaction_id_unreadable` when the description was cut short. Audit: `lais.transaction.adopt`.
+- This is a workaround. The real fix is for GIS and LAIS to use one API server, so that every submission is recorded where the editors work.
+
 ## "Editing done": GIS tells LAIS the work is ready for approval (built; switched off)
 
 The approval flow agreed with LAIS on 2026-11-26:
