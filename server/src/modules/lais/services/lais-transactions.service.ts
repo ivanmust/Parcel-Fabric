@@ -129,24 +129,19 @@ export class LaisTransactionsService {
     }
   }
 
-  /** The registrar approved the work (event_id): GIS assigns the UPIs, posts, and answers them by parcel_ref. */
-  async approve(transactionId: string, body: unknown, info: RequestInfo) {
+  /** Approve the transaction named in the path; GIS assigns the UPIs, posts, and answers by parcel_ref. */
+  async approve(transactionId: string, info: RequestInfo) {
     if (!editingDoneEnabled()) throw flowNotEnabled();
     const id = transactionId.trim();
-    const { value, errors } = parseDecisionBody(body, { event_id: 36, approved_by: 100 }, { cell: 20 });
-    if (errors.length) {
-      this.audit(info, "lais.transaction.approve", id, "failure", { code: "VALIDATION_FAILED", errors: errors.map((e) => e.code) });
-      throw validationFailed(errors);
-    }
     let approval;
     try {
-      approval = await withServiceToken((token) => approveTransaction(token, id, { eventId: value.event_id!, approvedBy: value.approved_by!, cell: value.cell }));
+      approval = await withServiceToken((token) => approveTransaction(token, id, { approvedBy: "LAIS" }));
     } catch (error) {
       if (error instanceof DecisionError) {
-        this.audit(info, "lais.transaction.approve", id, "failure", { code: error.code, event_id: value.event_id, approved_by: value.approved_by });
+        this.audit(info, "lais.transaction.approve", id, "failure", { code: error.code });
         throw decisionFailure(error);
       }
-      this.audit(info, "lais.transaction.approve", id, "failure", { code: "GIS_ERROR", event_id: value.event_id });
+      this.audit(info, "lais.transaction.approve", id, "failure", { code: "GIS_ERROR" });
       throw gisFailure(error, id, "approval");
     }
     this.audit(info, "lais.transaction.approve", id, "success", { event_id: approval.event_id, approved_by: approval.approved_by, UPIs: approval.upis.map((u) => u.UPI) });
@@ -159,13 +154,13 @@ export class LaisTransactionsService {
   async reject(transactionId: string, body: unknown, info: RequestInfo) {
     if (!editingDoneEnabled()) throw flowNotEnabled();
     const id = transactionId.trim();
-    const { value, errors } = parseDecisionBody(body, { event_id: 36, rejected_by: 100, reason: 1000 });
+    const { value, errors } = parseDecisionBody(body, { rejected_by: 100, reason: 1000 }, { event_id: 36 });
     if (errors.length) {
       this.audit(info, "lais.transaction.reject", id, "failure", { code: "VALIDATION_FAILED", errors: errors.map((e) => e.code) });
       throw validationFailed(errors);
     }
     try {
-      const rejection = await rejectTransaction(id, { eventId: value.event_id!, rejectedBy: value.rejected_by!, reason: value.reason! });
+      const rejection = await rejectTransaction(id, { eventId: value.event_id, rejectedBy: value.rejected_by!, reason: value.reason! });
       this.audit(info, "lais.transaction.reject", id, "success", { event_id: rejection.event_id, rejected_by: rejection.rejected_by, reason: rejection.reason });
       return laisSuccess("Rejection recorded. The GIS editor will revise the work and send it again.", { Transaction_ID: id, rejection });
     } catch (error) {

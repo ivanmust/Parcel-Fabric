@@ -319,6 +319,8 @@ function ParcelFabricCard() {
 
 function ActiveRecordCard({ editing }: { editing: boolean }) {
   const active = useEditing((s) => s.activeRecord);
+  const currentVersion = useEditing((s) => s.current?.name);
+  const kglRecordVersion = useEditing((s) => s.kglRecordVersion);
   const [query, setQuery] = useState("");
   const [rows, setRows] = useState<RecordRow[] | null>(null);
   const [creating, setCreating] = useState(false);
@@ -426,7 +428,7 @@ function ActiveRecordCard({ editing }: { editing: boolean }) {
               </calcite-button>
             </div>
           </div>
-        ) : (
+        ) : currentVersion && kglRecordVersion === currentVersion ? null : (
           <calcite-button scale="s" appearance="outline" icon-start="plus" onClick={() => setCreating(true)}>
             New record
           </calcite-button>

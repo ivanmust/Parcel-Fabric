@@ -76,7 +76,7 @@ export function VersionManagerDialog() {
   };
 
   const canManage = hasPermission(user, "versions:manage");
-  // With "Editing done" on, a LAIS version is posted when the registrar approves in LAIS, not by an editor.
+  // With "Edits done" on, a LAIS version is posted when the registrar approves in LAIS, not by an editor.
   const laisApproval = useApp((s) => !!s.config?.features?.laisEditingDone) && isLaisVersionName(current?.name);
   const canPost = hasPermission(user, "versions:post") && !laisApproval;
   const onCurrent = !!selected && selected.guid === current?.guid;
@@ -263,7 +263,7 @@ export function VersionManagerDialog() {
                   </div>
                   {pending > 0 && <div className="muted" style={{ fontSize: 12 }}>Save or discard your {pending} unsaved edit(s) first.</div>}
                   {laisApproval ? (
-                    <div className="muted" style={{ fontSize: 12 }}>This is a LAIS transaction version: it is posted when the registrar approves in LAIS. When your work is saved, use LAIS transactions ▸ Editing done.</div>
+                    <div className="muted" style={{ fontSize: 12 }}>This is a LAIS transaction version: it is posted when the registrar approves in LAIS. When your work is saved, use LAIS transactions ▸ Edits done.</div>
                   ) : (
                     !canPost && <div className="muted" style={{ fontSize: 12 }}>Posting to the default version requires the Administrator role.</div>
                   )}

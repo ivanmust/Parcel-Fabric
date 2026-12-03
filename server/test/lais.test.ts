@@ -69,13 +69,20 @@ const FIELDS = [
   { name: "last_edited_user" },
   { name: "editing_status", domain: { codedValues: [{ code: "Edits done", name: "Edits done" }] } },
 ];
-const RECORD_FIELDS = [{ name: "objectid" }, { name: "name" }, { name: "recordeddate" }, { name: "globalid" }, { name: "transaction_id" }];
+const RECORD_FIELDS = [
+  { name: "objectid" }, { name: "name" }, { name: "recordeddate" }, { name: "globalid" },
+  { name: "transaction_id", length: 50 }, { name: "transaction_type" }, { name: "transaction_status" },
+  { name: "transaction_date" }, { name: "case_" }, { name: "validation_message" },
+  { name: "version_status" }, { name: "version_name" },
+];
 
 const fake = {
   calls: [] as Call[],
   plots: new Map<number, Attrs>(),
   /** Parcel Fabric records in DEFAULT (a record reaches DEFAULT when its version is posted). */
   records: [] as Attrs[],
+  /** Rows in the KGL transaction table. */
+  kglRecords: [] as Attrs[],
   /** Records created inside a version (by full version name), not yet posted. */
   versionRecords: new Map<string, Attrs[]>(),
   /** What the LAIS "editing done" endpoint received, and the answers it gives (then 200). */
@@ -113,6 +120,7 @@ const fake = {
       [10, { objectid: 10, name: "1/02/13/02/1010" }],
     ]);
     this.records = [];
+    this.kglRecords = [];
     this.versionRecords = new Map();
     this.webhook = { calls: [], answers: [] };
     this.appB = { calls: [] };
@@ -243,10 +251,23 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
       relationships: [{ keyField: "CreatedByRecord", relatedTableId: 2 }],
     });
   }
-  if (url === RECORDS) return json({ name: "Records", objectIdField: "objectid", globalIdField: "globalid", fields: RECORD_FIELDS });
+  if (url === RECORDS) return json({ name: "Records", isDataBranchVersioned: true, objectIdField: "objectid", globalIdField: "globalid", fields: RECORD_FIELDS });
   if (url === `${RECORDS}/query`) {
-    const visible = [...fake.records, ...(params.gdbVersion ? (fake.versionRecords.get(params.gdbVersion) ?? []) : [])];
+    const visible = [...fake.records, ...fake.kglRecords, ...(params.gdbVersion ? (fake.versionRecords.get(params.gdbVersion) ?? []) : [])];
     return json({ features: visible.filter(where(params.where!)).map((attributes) => ({ attributes })) });
+  }
+  if (url === `${RECORDS}/applyEdits`) {
+    if (!params.gdbVersion || !params.sessionID) {
+      return json({ error: { code: 400, message: "KGL inserts must belong to the active branch-version edit session" } });
+    }
+    const additions = JSON.parse(params.adds ?? "[]") as Array<{ attributes: Attrs }>;
+    const results = additions.map(({ attributes }) => {
+      const objectId = 10000 + fake.kglRecords.length;
+      const globalId = `{${crypto.randomUUID()}}`;
+      fake.kglRecords.push({ objectid: objectId, globalid: globalId, ...attributes });
+      return { success: true, objectId, globalId };
+    });
+    return json({ addResults: results });
   }
   if (url === `${PLOT}/query`) {
     if (Number(params.resultOffset ?? 0) > 0) return json({ features: [] }); // the fake answers in one page
@@ -342,6 +363,7 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
 let server: Server;
 let app: Awaited<ReturnType<typeof import("../src/app.factory.js").createApp>>;
 let base = "";
+let apiBase = "";
 let resetLais: () => Promise<void>;
 // Each test is its own client (the API trusts X-Forwarded-For from localhost), so the per-client rate limit is per test.
 let clientIp = "10.0.0.1";
@@ -366,7 +388,8 @@ before(async () => {
   app = await createApp();
   server = app.getHttpServer().listen(0);
   await new Promise((r) => server.once("listening", r));
-  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/lais`;
+  apiBase = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api`;
+  base = `${apiBase}/lais`;
 });
 after(() => {
   void app?.close();
@@ -390,6 +413,14 @@ const valid = { UPI: "1/02/13/02/1001", Transaction_ID: "LAIS-SUB-2026-00125", T
 
 async function submit(body: unknown, headers: Record<string, string> = { "x-api-key": KEY }) {
   const res = await fetch(`${base}/transactions`, { method: "POST", headers: { "Content-Type": "application/json", ...client(), ...headers }, body: typeof body === "string" ? body : JSON.stringify(body) });
+  return { status: res.status, body: (await res.json()) as Record<string, any> };
+}
+async function ensureKglRecord(versionName: string) {
+  const res = await fetch(`${apiBase}/lais-records/start-editing`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...client(), Authorization: "Bearer editor-test" },
+    body: JSON.stringify({ version_name: versionName, session_id: "{00000000-0000-0000-0000-000000000001}" }),
+  });
   return { status: res.status, body: (await res.json()) as Record<string, any> };
 }
 const codes = (body: Record<string, any>) => (body.errors as Array<{ code: string }>).map((e) => e.code);
@@ -565,6 +596,82 @@ describe("successful submission", () => {
     r = await submit({ ...valid, Transaction_ID: "POSTED-1" });
     assert.equal(r.status, 409);
     assert.equal(fake.versions.length, 0);
+  });
+});
+
+describe("KGL records table", () => {
+  test("Start editing creates one transaction row, with the original values and UTC date; repeats are idempotent", async () => {
+    const submitted = await submit({ ...valid, Transaction_Status: "InProgress" });
+    assert.equal(submitted.status, 201);
+
+    const first = await ensureKglRecord(submitted.body.data.version_name);
+    assert.equal(first.status, 200, JSON.stringify(first.body));
+    assert.equal(first.body.created, true);
+    assert.equal(fake.kglRecords.length, 1);
+    assert.deepEqual(fake.kglRecords[0], {
+      objectid: 10000,
+      globalid: fake.kglRecords[0]!.globalid,
+      transaction_id: valid.Transaction_ID,
+      transaction_type: "Subdivision",
+      transaction_status: "InProgress",
+      transaction_date: Date.parse(valid.Transaction_Date),
+      case_: "Yes",
+      validation_message: "Validated by the LAIS integration API",
+      version_status: "VersionCreated",
+      version_name: submitted.body.data.version_name,
+      name: "SUBV-LAIS-SUB-2026-00125-20261124",
+      recordeddate: Date.parse(valid.Transaction_Date),
+    });
+    const insert = fake.calls.find((call) => call.url.endsWith("/FeatureServer/2/applyEdits"))!;
+    assert.equal(insert.params.gdbVersion, submitted.body.data.version_name);
+    assert.ok(insert.params.sessionID);
+    assert.equal(first.body.data.object_id, 10000);
+    assert.equal(first.body.data.name, "SUBV-LAIS-SUB-2026-00125-20261124");
+    assert.equal(first.body.data.global_id, fake.kglRecords[0]!.globalid);
+
+    const retry = await ensureKglRecord(submitted.body.data.version_name);
+    assert.equal(retry.status, 200);
+    assert.equal(retry.body.created, false);
+    assert.equal(fake.kglRecords.length, 1);
+    assert.equal(fake.calls.filter((call) => call.url.endsWith("/FeatureServer/2/applyEdits")).length, 1);
+  });
+
+  test("omits Transaction_Status when LAIS did not send it", async () => {
+    const submitted = await submit(valid);
+    const result = await ensureKglRecord(submitted.body.data.version_name);
+    assert.equal(result.status, 200);
+    assert.equal("transaction_status" in fake.kglRecords[0]!, false);
+  });
+
+  test("requires an existing LAIS transaction and an editor session", async () => {
+    const missing = await ensureKglRecord("svc_lais.SUBV-UNKNOWN-20261124");
+    assert.equal(missing.status, 404);
+    assert.equal(fake.kglRecords.length, 0);
+
+    const apiKeyClient = await fetch(`${apiBase}/lais-records/start-editing`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...client(), "x-api-key": KEY },
+      body: JSON.stringify({ version_name: "svc_lais.SUBV-UNKNOWN-20261124", session_id: "{00000000-0000-0000-0000-000000000001}" }),
+    });
+    assert.equal(apiKeyClient.status, 403);
+
+    const res = await fetch(`${apiBase}/lais-records/start-editing`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...client() },
+      body: JSON.stringify({ version_name: "svc_lais.SUBV-UNKNOWN-20261124", session_id: "{00000000-0000-0000-0000-000000000001}" }),
+    });
+    assert.equal(res.status, 401);
+  });
+
+  test("refuses a transaction ID longer than the KGL table field", async () => {
+    cfg.LAIS_WRITE_MODE = "version-only";
+    const longId = { ...valid, Transaction_ID: "T".repeat(51) };
+    const submitted = await submit(longId);
+    assert.equal(submitted.status, 201);
+    const result = await ensureKglRecord(submitted.body.data.version_name);
+    assert.equal(result.status, 422);
+    assert.match(result.body.error.message, /KGL table field holds 50/);
+    assert.equal(fake.kglRecords.length, 0);
   });
 });
 
@@ -1487,7 +1594,10 @@ describe("registrar's decision (LAIS → GIS): approve assigns UPIs and posts; r
     return r.body.editing_done.event_id as string;
   };
   const decide = async (action: "approve" | "reject", body: unknown, t = valid, headers: Record<string, string> = { "x-api-key": KEY }) => {
-    const res = await fetch(`${base}/transactions/${t.Transaction_ID}/${action}`, { method: "POST", headers: { "Content-Type": "application/json", ...client(), ...headers }, body: JSON.stringify(body) });
+    // Approve is path-ID-only; only reject sends a request body.
+    const requestBody = action === "approve" ? undefined : JSON.stringify(body);
+    const requestHeaders = { ...client(), ...headers, ...(requestBody === undefined ? {} : { "Content-Type": "application/json" }) };
+    const res = await fetch(`${base}/transactions/${t.Transaction_ID}/${action}`, { method: "POST", headers: requestHeaders, ...(requestBody === undefined ? {} : { body: requestBody }) });
     return { status: res.status, body: (await res.json()) as Record<string, any> };
   };
   const laisView = async (t = valid) => (await (await fetch(`${base}/transactions/${t.Transaction_ID}`, { headers: { "x-api-key": KEY, ...client() } })).json()) as Record<string, any>;
@@ -1511,15 +1621,14 @@ describe("registrar's decision (LAIS → GIS): approve assigns UPIs and posts; r
     assert.equal((await submit(valid)).status, 201);
   });
 
-  test("LAIS key required; switched off → FLOW_NOT_ENABLED; body checked field by field", async () => {
+  test("LAIS key required; switched off → FLOW_NOT_ENABLED; reject body checked field by field", async () => {
     assert.equal((await decide("approve", {}, valid, {})).status, 401);
     cfg.LAIS_EDITING_DONE = "false";
     let r = await decide("approve", { event_id: crypto.randomUUID(), approved_by: "registrar.one" });
     assert.deepEqual([r.status, codes(r.body)], [409, ["FLOW_NOT_ENABLED"]]);
     cfg.LAIS_EDITING_DONE = "true";
-    r = await decide("approve", { approved_by: 5, extra: 1, cell: "1/2" });
-    assert.equal(r.status, 422);
-    assert.deepEqual(codes(r.body).sort(), ["INVALID_CELL", "INVALID_TYPE", "REQUIRED", "UNKNOWN_FIELD"]);
+    r = await decide("approve", undefined);
+    assert.deepEqual([r.status, codes(r.body)], [409, ["NOT_SUBMITTED"]]);
     r = await decide("reject", { event_id: "not-a-uuid", rejected_by: "registrar.one" });
     assert.deepEqual(codes(r.body).sort(), ["INVALID_EVENT_ID", "REQUIRED"]);
     assert.equal(gisCalls("/reconcile").length, 0);
@@ -1533,7 +1642,7 @@ describe("registrar's decision (LAIS → GIS): approve assigns UPIs and posts; r
     assert.equal(r.body.success, true);
     // 9009 is the highest number in cell 1/02/13/02 (current and historic parcels)
     assert.deepEqual(r.body.data.approval.upis, [{ parcel_ref: "{G-11}", UPI: "1/02/13/02/9010" }, { parcel_ref: "{G-12}", UPI: "1/02/13/02/9011" }]);
-    assert.deepEqual([r.body.data.approval.status, r.body.data.approval.approved_by, r.body.data.approval.cell], ["approved", "registrar.one", "1/02/13/02"]);
+    assert.deepEqual([r.body.data.approval.status, r.body.data.approval.approved_by, r.body.data.approval.cell], ["approved", "LAIS", "1/02/13/02"]);
     assert.equal(r.body.data.stage, "Posted");
     assert.deepEqual(r.body.data.result.parcels.map((p: any) => p.UPI), ["1/02/13/02/9010", "1/02/13/02/9011"]);
     assert.deepEqual(r.body.data.result.retired_parcels, [{ UPI: "1/02/13/02/1001" }]);
@@ -1557,6 +1666,14 @@ describe("registrar's decision (LAIS → GIS): approve assigns UPIs and posts; r
     assert.equal((await editing(`/transactions/${valid.Transaction_ID}/editing-done`, { method: "POST", body: "{}" })).body.error.code, "already_approved");
   });
 
+  test("approve with transaction ID only uses the latest delivered notification and records LAIS", async () => {
+    const eventId = await ready();
+    const r = await decide("approve", undefined);
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(r.body.data.approval.event_id, eventId);
+    assert.equal(r.body.data.approval.approved_by, "LAIS");
+  });
+
   test("approve when sde.DEFAULT is protected and the account can't post: 503 (not a retry-later 502), nothing posted, same UPIs once fixed", async () => {
     const eventId = await ready();
     fake.defaultProtected = true;
@@ -1573,14 +1690,15 @@ describe("registrar's decision (LAIS → GIS): approve assigns UPIs and posts; r
     assert.equal(list.body.transactions[0].decision.kind, "approved");
   });
 
-  test("only the work LAIS received can be approved: unknown 404, nothing sent yet, another event_id", async () => {
+  test("approval requires a delivered notification; the path ID alone is enough after Edits done", async () => {
     assert.equal((await decide("approve", { event_id: crypto.randomUUID(), approved_by: "r" }, second)).status, 404);
     let r = await decide("approve", { event_id: crypto.randomUUID(), approved_by: "r" });
     assert.deepEqual([r.status, codes(r.body)], [409, ["NOT_SUBMITTED"]]);
+    assert.match(r.body.message, /use Edits done/);
     const eventId = await ready();
-    r = await decide("approve", { event_id: crypto.randomUUID(), approved_by: "r" });
-    assert.deepEqual([r.status, codes(r.body), r.body.errors[0].field, r.body.data.latest_event_id], [409, ["EVENT_MISMATCH"], "event_id", eventId]);
-    assert.equal(gisCalls("/reconcile").length, 0);
+    r = await decide("approve", undefined);
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(r.body.data.approval.event_id, eventId);
   });
 
   test("changed after sending: nothing is posted; the editor sends the revision and LAIS approves that one", async () => {
@@ -1593,8 +1711,7 @@ describe("registrar's decision (LAIS → GIS): approve assigns UPIs and posts; r
 
     const revised = await sendDone(); // allowed: the work changed
     assert.notEqual(revised, first);
-    assert.deepEqual(codes((await decide("approve", { event_id: first, approved_by: "r" })).body), ["EVENT_MISMATCH"]);
-    r = await decide("approve", { event_id: revised, approved_by: "r" });
+    r = await decide("approve", undefined);
     assert.equal(r.status, 200, JSON.stringify(r.body));
   });
 
@@ -1674,11 +1791,12 @@ describe("registrar's decision (LAIS → GIS): approve assigns UPIs and posts; r
     assert.equal(fake.plots.get(11), undefined);
   });
 
-  test("LAIS may choose the cell; numbering then starts in that cell", async () => {
+  test("approve without a body infers the cell from the parent parcel", async () => {
     const eventId = await ready();
-    const r = await decide("approve", { event_id: eventId, approved_by: "r", cell: "1/02/13/05" });
+    const r = await decide("approve", undefined);
     assert.equal(r.status, 200, JSON.stringify(r.body));
-    assert.deepEqual(r.body.data.approval.upis.map((u: any) => u.UPI), ["1/02/13/05/1", "1/02/13/05/2"]);
+    assert.equal(r.body.data.approval.event_id, eventId);
+    assert.deepEqual(r.body.data.approval.upis.map((u: any) => u.UPI), ["1/02/13/02/9010", "1/02/13/02/9011"]);
   });
 
   test("two approvals in the same cell at once never get the same numbers; the same approval twice at once posts once", async () => {
@@ -1719,6 +1837,13 @@ describe("registrar's decision (LAIS → GIS): approve assigns UPIs and posts; r
     r = await decide("approve", { event_id: revised, approved_by: "registrar.one" });
     assert.equal(r.status, 200, JSON.stringify(r.body));
     assert.deepEqual(codes((await decide("reject", { event_id: revised, rejected_by: "registrar.one", reason })).body), ["ALREADY_APPROVED"]);
+  });
+
+  test("reject without event_id uses the latest delivered notification", async () => {
+    const eventId = await ready();
+    const r = await decide("reject", { rejected_by: "registrar.one", reason: "revise the boundary" });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(r.body.data.rejection.event_id, eventId);
   });
 });
 

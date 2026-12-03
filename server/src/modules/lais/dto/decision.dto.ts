@@ -1,19 +1,8 @@
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 
-export class ApproveTransactionDto {
-  @ApiProperty({ format: "uuid", description: "The editing-done notification being approved" })
-  event_id!: string;
-
-  @ApiProperty({ maxLength: 100 })
-  approved_by!: string;
-
-  @ApiPropertyOptional({ description: "Cell for the new UPIs when GIS can't tell", example: "1/02/13/02" })
-  cell?: string;
-}
-
 export class RejectTransactionDto {
-  @ApiProperty({ format: "uuid" })
-  event_id!: string;
+  @ApiPropertyOptional({ format: "uuid", description: "The editing-done notification being rejected. Omit to use the latest delivered notification." })
+  event_id?: string;
 
   @ApiProperty({ maxLength: 100 })
   rejected_by!: string;

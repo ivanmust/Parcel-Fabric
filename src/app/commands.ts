@@ -27,7 +27,7 @@ async function guarded(label: string, fn: () => Promise<unknown>) {
   }
 }
 
-/** Save; on a LAIS transaction's version, then tell LAIS the work is done (Editing done). */
+/** Save; on a LAIS transaction's version, then tell LAIS the edits are done. */
 async function saveAndSendEditingDone(versionName: string | null) {
   await versionSession.save();
   const lais = useApp.getState().config?.features?.laisEditingDone && isLaisVersionName(versionName);
@@ -36,7 +36,7 @@ async function saveAndSendEditingDone(versionName: string | null) {
     const notice = afterSaveNotice(await sendEditingDoneAfterSave(versionName));
     if (notice) useApp.getState().notify(notice.kind, notice.title, notice.message);
   } catch (e) {
-    useApp.getState().notify("warning", "Saved, but Editing done failed", (e as Error).message);
+    useApp.getState().notify("warning", "Saved, but Edits done failed", (e as Error).message);
   }
 }
 

@@ -181,7 +181,7 @@ async function clearInheritedUpi(objectIds: number[]): Promise<void> {
 /**
  * The location (province … village) the new parcels should carry: each field on which all the parents
  * agree. Read before the operation, while the parents are current. Divide and merge do not copy these
- * fields, and the new parcels need them (LAIS's "editing done" notification, the e-title) before any
+ * fields, and the new parcels need them (LAIS's "Edits done" notification, the e-title) before any
  * UPI is assigned.
  */
 async function parentLocation(parentIds: number[]): Promise<Record<string, unknown>> {

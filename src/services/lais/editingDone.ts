@@ -1,6 +1,6 @@
 import { ApiError, apiFetch } from "../api/apiClient";
 
-/** The GIS → LAIS "editing done" notification (server: /api/lais-editing). */
+/** The GIS → LAIS "edits done" notification (server: /api/lais-editing). */
 
 export type EditingDoneStatus = "sending" | "retrying" | "delivered" | "refused" | "failed";
 

@@ -78,13 +78,33 @@ The API is a NestJS app; its OpenAPI description is generated from the controlle
 
 Run `npm --prefix server run inspect-services`, which writes `docs/service-inspection.json`.
 
-## Production build
+## Self-hosted deployment
+
+The API and its routes do not need to be rewritten for a new on-premises host. Build the web app and API from the same revision; in production the API serves the built web app and `/api/*` from one origin:
 
 ```powershell
-npm run build                  # builds the SPA into dist/
+npm ci
+npm --prefix server ci
+npm run build
 npm --prefix server run build
-$env:NODE_ENV="production"; npm --prefix server start   # serves the API and dist/ on PORT
 ```
+
+On the new host, create `server/.env` from `server/.env.example` if it does not already exist. Set `NODE_ENV=production`, the public web-app origin in `APP_ORIGINS`, and the ArcGIS Portal/Server URLs if they differ. Keep the existing LAIS settings and credentials only if they are still valid for this deployment; supply secrets through the host's protected environment/configuration process, not source control. The API listens on `PORT` (default `4001`); `/api/docs` is disabled in production unless `API_DOCS=true`.
+
+Run `npm --prefix server start` with the server directory as its working directory, under the host's service manager. Put a TLS reverse proxy in front of it and forward the web app and `/api/*` to the same API process. Keep the API port private to the proxy/firewall, and set `APP_ORIGINS` to the browser-visible HTTPS origin.
+
+Before switching traffic, transfer the old host's persistent files into the matching configured data directories and ensure the service account can read and write them. With the defaults, these include `server/data/lais` (transaction ledger and webhook state), `server/data/audit`, and `server/data/bookmarks`; custom `LAIS_DATA_DIR`, `AUDIT_DIR`, or `BOOKMARKS_DIR` values change their locations. Back these up during the move. Run one API instance only: the LAIS transaction lock is in-process and does not coordinate multiple instances.
+
+After startup, verify `https://<your-app-host>/api/health`, sign in through the UI, and confirm the ArcGIS and LAIS flows against the new host before directing production traffic to it.
+
+### Local development
+
+```powershell
+npm --prefix server run dev
+npm run dev
+```
+
+The UI runs on `http://localhost:5174` and proxies `/api` to `http://127.0.0.1:4001` by default.
 
 ## Keyboard shortcuts
 

@@ -1133,7 +1133,7 @@ button.ps-version-chip:focus-visible {
   word-break: break-all;
 }
 
-/* Editing done (send a LAIS transaction's work for approval) */
+/* Edits done (send a LAIS transaction's work for approval) */
 .ps-editing-done {
   display: flex;
   flex-direction: column;

@@ -12,6 +12,8 @@ import { useApp, hasPermission } from "../../stores/appStore";
 import { isLaisVersionName } from "./laisVersions";
 import { arcgisError, describeArcGISError, fetchServiceJson } from "../../services/arcgis/serviceMetadata";
 import { audit } from "../../services/audit/audit";
+import { ensureKglRecordOnStartEditing } from "../../services/lais/kglRecords";
+import { recordService } from "../parcel-fabric/recordService";
 import type { Permission } from "../../types/app";
 
 /**
@@ -312,6 +314,23 @@ class VersionSession {
       audit("edit-session.start", "failure", current.name, { error: describeArcGISError(e) });
       throw arcgisError(e);
     }
+    if (isLaisVersionName(current.name)) {
+      try {
+        const sessionId = this.editSessionId();
+        if (!sessionId) throw new Error("The edit session ID was not available.");
+        const result = await ensureKglRecordOnStartEditing(current.name, sessionId);
+        this.store.patch({ kglRecordVersion: current.name });
+        if (result.data.object_id !== undefined && result.data.global_id && result.data.name) {
+          recordService.setActive({
+            objectId: result.data.object_id,
+            globalId: result.data.global_id,
+            name: result.data.name,
+          });
+        }
+      } catch (e) {
+        useApp.getState().notify("warning", "Editing started, but KGL record creation failed", (e as Error).message);
+      }
+    }
   }
 
   /** Stop the session; `save=false` rolls back every edit since the last save. */
@@ -389,7 +408,7 @@ class VersionSession {
     if (isDefaultVersion(this.store)) throw new Error("The default version cannot be reconciled with itself.");
     if (opts.withPost) this.requirePermission("versions:post", "Your role does not allow posting to the default version.");
     if (opts.withPost && useApp.getState().config?.features?.laisEditingDone && isLaisVersionName(current.name)) {
-      throw new Error("LAIS transaction versions are posted when the registrar approves in LAIS. Use LAIS transactions ▸ Editing done.");
+      throw new Error("LAIS transaction versions are posted when the registrar approves in LAIS. Use LAIS transactions ▸ Edits done.");
     }
     return this.run(opts.withPost ? "Reconciling and posting" : "Reconciling", async () => {
       const startedHere = this.store.session !== "editing";

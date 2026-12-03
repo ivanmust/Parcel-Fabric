@@ -52,7 +52,7 @@ const LABELS: Record<string, string> = {
   "feature.edit": "Edited features",
   "record.create": "Created record",
   "lais.transaction.submit": "LAIS transaction",
-  "lais.editing-done": "Editing done (to LAIS)",
+  "lais.editing-done": "Edits done (to LAIS)",
   "lais.editing-done.delivery": "Notification to LAIS",
   "lais.transaction.approve": "Registrar approval (LAIS)",
   "lais.transaction.reject": "Registrar rejection (LAIS)",

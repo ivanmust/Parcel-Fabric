@@ -12,7 +12,7 @@ import { EditingDoneDialog } from "./EditingDoneDialog";
  *
  * The LAIS integration API creates one PUBLIC version per transaction, named
  * {TYPE}-{CASE_NUMBER}-{DATE} (e.g. SUBV-CASE123-20261125) with a description starting "LAIS ".
- * Editors open the version here and do the work. With "Editing done" switched on (server setting
+ * Editors open the version here and do the work. With "Edits done" switched on (server setting
  * LAIS_EDITING_DONE), they then send the work to LAIS for the registrar's approval instead of posting
  * it themselves; otherwise they reconcile and post it with the Version Manager.
  */
@@ -72,7 +72,7 @@ export function LaisTransactionsDialog({ open, onClose }: { open: boolean; onClo
       heading="LAIS transactions for review"
       description={
         enabled
-          ? "Open a transaction's version, do the work, save it, then press Editing done to send it to LAIS for the registrar's approval."
+          ? "Open a transaction's version, do the work, save it, then press Edits done to send it to LAIS for the registrar's approval."
           : "Each validated LAIS transaction has its own public version. Open it, do the work, then reconcile and post it."
       }
       oncalciteDialogClose={onClose}
@@ -114,12 +114,12 @@ export function LaisTransactionsDialog({ open, onClose }: { open: boolean; onClo
                 : inFlight
                   ? "Sending to LAIS"
                   : !isCurrent
-                    ? "Editing done (open the version first)"
+                    ? "Edits done (open the version first)"
                     : rejected
                       ? "Send the revised work to LAIS"
                       : revision
                         ? "Send a revision to LAIS (only if you changed the work)"
-                        : "Editing done: send to LAIS";
+                        : "Edits done: send to LAIS";
               return (
                 <calcite-list-item key={v.versionIdentifier.guid} label={v.versionIdentifier.name} description={status ? `${v.description ?? ""} · ${status.label}` : (v.description ?? "")}>
                   {isCurrent && (

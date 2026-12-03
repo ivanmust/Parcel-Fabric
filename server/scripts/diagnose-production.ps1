@@ -45,7 +45,7 @@ if ($hook -match '^(https?)://([^/:]+)(:(\d+))?') {
     $ok = $client.ConnectAsync($matches[2], $port).Wait(5000) -and $client.Connected
     if ($ok) { "LAIS endpoint REACHABLE from this server" } else { "LAIS endpoint NOT reachable from this server (timeout) - firewall/VPN between this server and LAIS needed" }
   } catch { "LAIS endpoint NOT reachable from this server: $($_.Exception.InnerException.Message)" } finally { $client.Close() }
-} else { "LAIS_WEBHOOK_URL is empty - 'Editing done' cannot reach LAIS" }
+} else { "LAIS_WEBHOOK_URL is empty - 'Edits done' cannot reach LAIS" }
 if ($cfg['NODE_ENV'] -eq 'production' -and ("" + $cfg['APP_ORIGINS']) -notmatch 'https://') {
   "WARNING: APP_ORIGINS has no public https origin - editors on the public web app cannot sign in to the API"
 }

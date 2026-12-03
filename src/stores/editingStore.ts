@@ -56,6 +56,8 @@ interface EditingState {
   fabricOpsInSession: number;
   busy: string | null;
   activeRecord: ActiveRecord | null;
+  /** LAIS version whose transaction has been copied into the KGL records table. */
+  kglRecordVersion: string | null;
   history: EditHistoryEntry[];
   selection: SelectionSummary[];
   selectionMode: SelectionMode;
@@ -92,6 +94,7 @@ export const useEditing = create<EditingState>((set, get) => ({
   fabricOpsInSession: 0,
   busy: null,
   activeRecord: null,
+  kglRecordVersion: null,
   history: [],
   selection: [],
   selectionMode: "new",

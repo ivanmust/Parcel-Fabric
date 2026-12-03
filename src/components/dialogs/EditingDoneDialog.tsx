@@ -13,7 +13,7 @@ import {
 } from "../../services/lais/editingDone";
 
 /**
- * "Editing done": the editor checks what GIS will send to LAIS for the registrar's approval, then sends
+ * "Edits done": the editor checks what GIS will send to LAIS for the registrar's approval, then sends
  * it. GIS reads the work from the transaction's version on the server, so edits must be saved first.
  */
 export function EditingDoneDialog({ transaction, onClose, onSent }: { transaction: LaisTransactionSummary | null; onClose: () => void; onSent: () => void }) {
@@ -81,7 +81,7 @@ export function EditingDoneDialog({ transaction, onClose, onSent }: { transactio
       open={open || undefined}
       modal
       width="m"
-      heading="Editing done: send to LAIS"
+      heading="Edits done: send to LAIS"
       description={transaction ? `${transaction.Transaction_Type} ${transaction.Transaction_ID} · ${transaction.UPIs.join(", ") || "new plot"}` : ""}
       oncalciteDialogClose={onClose}
     >
@@ -143,7 +143,10 @@ export function EditingDoneDialog({ transaction, onClose, onSent }: { transactio
 
         {result && (
           <calcite-notice open kind={result.status === "delivered" ? "success" : result.status === "refused" || result.status === "failed" ? "danger" : "warning"} scale="s">
-            <div slot="message">{describeStatus(result).label}</div>
+            <div slot="message">
+              <div>{describeStatus(result).label}</div>
+              <div className="mono muted" style={{ fontSize: 11, marginTop: 4 }}>Event ID: {result.event_id}</div>
+            </div>
           </calcite-notice>
         )}
         <div className="muted" style={{ fontSize: 12 }}>
@@ -159,7 +162,7 @@ export function EditingDoneDialog({ transaction, onClose, onSent }: { transactio
       </calcite-button>
       {!result && (
         <calcite-button slot="footer-end" icon-start="send" loading={sending || undefined} disabled={blocked || undefined} onClick={() => void send()}>
-          Send to LAIS
+          Edits done · send to LAIS
         </calcite-button>
       )}
     </calcite-dialog>

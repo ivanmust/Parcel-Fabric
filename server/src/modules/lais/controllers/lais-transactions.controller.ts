@@ -4,7 +4,7 @@ import { ApiKeyOnly } from "../../../common/auth/auth.decorators.js";
 import { ReqInfo, type RequestInfo } from "../../../common/http/request-info.js";
 import { STAGES } from "../models/transaction.model.js";
 import { SubmitTransactionDto } from "../dto/transaction.dto.js";
-import { ApproveTransactionDto, RejectTransactionDto } from "../dto/decision.dto.js";
+import { RejectTransactionDto } from "../dto/decision.dto.js";
 import { ApprovalResponseDto, ChangesResponseDto, LaisFailureDto, RejectionResponseDto, TransactionListResponseDto, TransactionResponseDto } from "../dto/lais-response.dto.js";
 import { LaisTransactionsService } from "../services/lais-transactions.service.js";
 
@@ -61,12 +61,14 @@ export class LaisTransactionsController {
 
   @Post(":transactionId/approve")
   @HttpCode(200)
-  @ApiOperation({ summary: "Registrar approved: GIS assigns UPIs, posts the version and answers the UPIs by parcel_ref", description: "Safe to repeat after a failure; it reuses the same UPIs." })
-  @ApiBody({ type: ApproveTransactionDto })
+  @ApiOperation({
+    summary: "Registrar approved: GIS assigns UPIs, posts the version and answers the UPIs by parcel_ref",
+    description: "No request body. The transaction ID is in the path; GIS uses its latest delivered Edits done notification and records the approver as LAIS. Safe to repeat after a failure; it reuses the same UPIs.",
+  })
   @ApiOkResponse({ type: ApprovalResponseDto })
-  @ApiResponse({ status: 409, description: "FLOW_NOT_ENABLED, NOT_SUBMITTED, EVENT_MISMATCH, ALREADY_APPROVED, CELL_REQUIRED, RECONCILE_CONFLICT, VERSION_IN_USE, …", type: LaisFailureDto })
-  approve(@Param("transactionId") transactionId: string, @Body() body: unknown, @ReqInfo() info: RequestInfo) {
-    return this.transactions.approve(transactionId, body, info);
+  @ApiResponse({ status: 409, description: "FLOW_NOT_ENABLED, NOT_SUBMITTED, ALREADY_APPROVED, CELL_REQUIRED, RECONCILE_CONFLICT, VERSION_IN_USE, …", type: LaisFailureDto })
+  approve(@Param("transactionId") transactionId: string, @ReqInfo() info: RequestInfo) {
+    return this.transactions.approve(transactionId, info);
   }
 
   @Post(":transactionId/reject")

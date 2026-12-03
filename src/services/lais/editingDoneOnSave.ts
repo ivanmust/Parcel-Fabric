@@ -3,7 +3,7 @@ import { listLaisTransactions, sendEditingDone } from "./editingDone";
 import type { AfterSaveOutcome } from "./editingDoneNotice";
 
 /**
- * After a save on a LAIS transaction's version, send "Editing done" for that transaction. The server
+ * After a save on a LAIS transaction's version, send "Edits done" for that transaction. The server
  * refuses unfinished work (not_ready) and work LAIS already has (already_sent), so saving often is safe.
  */
 export async function sendEditingDoneAfterSave(versionName: string): Promise<AfterSaveOutcome> {

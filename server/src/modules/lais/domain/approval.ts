@@ -68,16 +68,16 @@ export interface RejectionView {
 export const rejectionView = (r: Rejection): RejectionView => ({ event_id: r.eventId, rejected_by: r.rejectedBy, rejected_at: r.at, reason: r.reason });
 
 /** The editing-done event a decision is about, or why there is none to decide on. */
-function decidable(entry: LedgerEntry | undefined, transactionId: string, eventId: string) {
+function decidable(entry: LedgerEntry | undefined, transactionId: string, eventId?: string) {
   if (!entry) throw new DecisionError(404, "NOT_FOUND", `No LAIS transaction ${transactionId} is recorded in GIS.`);
   if (entry.approval?.status === "approved") {
     throw new DecisionError(409, "ALREADY_APPROVED", `This transaction was already approved (${entry.approval.approvedAt}) and posted; nothing was changed. Its UPIs are in data.`, { approval: approvalView(entry.approval) });
   }
   const done = entry.editingDone;
   if (!done || done.status !== "delivered") {
-    throw new DecisionError(409, "NOT_SUBMITTED", "GIS has not sent this transaction's work for approval yet (Editing done). Wait for the editing-done notification.");
+    throw new DecisionError(409, "NOT_SUBMITTED", "GIS has not sent this transaction's work for approval yet. Save it, then use Edits done and wait for LAIS to receive the notification.");
   }
-  if (eventId.toLowerCase() !== done.eventId.toLowerCase()) {
+  if (eventId && eventId.toLowerCase() !== done.eventId.toLowerCase()) {
     throw new DecisionError(409, "EVENT_MISMATCH", `event_id is not the latest work GIS sent for this transaction. Decide on event ${done.eventId}.`, { latest_event_id: done.eventId });
   }
   const rejected = (entry.rejections ?? []).find((r) => r.eventId === done.eventId);
@@ -89,7 +89,7 @@ function decidable(entry: LedgerEntry | undefined, transactionId: string, eventI
 
 // ---------------------------------------------------------------- reject
 
-export async function rejectTransaction(transactionId: string, input: { eventId: string; rejectedBy: string; reason: string }): Promise<RejectionView> {
+export async function rejectTransaction(transactionId: string, input: { eventId?: string; rejectedBy: string; reason: string }): Promise<RejectionView> {
   return withLock(transactionId.toLowerCase(), async () => {
     const entry = await getEntry(transactionId);
     const done = decidable(entry, transactionId, input.eventId);
@@ -218,7 +218,7 @@ async function writeAndPost(token: string, version: VersionRef, updates: Attribu
   }
 }
 
-export async function approveTransaction(token: string, transactionId: string, input: { eventId: string; approvedBy: string; cell?: string }): Promise<ApprovalView> {
+export async function approveTransaction(token: string, transactionId: string, input: { eventId?: string; approvedBy: string; cell?: string }): Promise<ApprovalView> {
   return withLock(transactionId.toLowerCase(), async () => {
     const found = await getEntry(transactionId);
     const done = decidable(found, transactionId, input.eventId);
