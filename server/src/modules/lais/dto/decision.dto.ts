@@ -1,5 +1,22 @@
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 
+<<<<<<< HEAD
+=======
+export class ApproveTransactionDto {
+  @ApiPropertyOptional({ format: "uuid", description: "The editing-done notification being approved. Optional: when omitted, the latest work GIS sent is approved." })
+  event_id?: string;
+
+  @ApiProperty({ maxLength: 100 })
+  approved_by!: string;
+
+  @ApiPropertyOptional({
+    description: "Ignored when the parent parcels' UPIs give one cell: the new UPIs follow the parent UPI. Used only when the parents cannot decide (several cells, or no parent).",
+    example: "1/02/13/02",
+  })
+  cell?: string;
+}
+
+>>>>>>> 737836b146f8b489697b5618c8cc366c5760b72e
 export class RejectTransactionDto {
   @ApiPropertyOptional({ format: "uuid", description: "The editing-done notification being rejected. Omit to use the latest delivered notification." })
   event_id?: string;

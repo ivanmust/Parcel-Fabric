@@ -33,7 +33,7 @@ const zoomTarget = (extent: Extent) => new Graphic({ geometry: Polygon.fromExten
 
 /** Show some surroundings: at least ~150 m across (map units are metres), and a margin around larger areas. */
 const MIN_SPAN_M = 150;
-function withinParcels(extent: Extent): Extent {
+export function withinParcels(extent: Extent): Extent {
   const span = Math.max(extent.width, extent.height);
   const factor = span > 0 ? Math.max(1.6, MIN_SPAN_M / span) : 1;
   return extent.clone().expand(factor);

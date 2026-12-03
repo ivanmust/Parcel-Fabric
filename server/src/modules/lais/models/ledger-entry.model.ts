@@ -15,6 +15,8 @@ export interface LedgerEntry {
   editingDone?: EditingDone;
   approval?: Approval;
   rejections?: Rejection[];
+  /** Set when this server did not receive the submission: an editor rebuilt the record from the LAIS version (type, id and day come from its name and description). */
+  adopted?: { by: string; at: string };
   createdAt: string;
   updatedAt: string;
 }

@@ -35,7 +35,8 @@ export interface LaisParcel {
 
 export interface LaisResult {
   parcels: LaisParcel[];
-  retired_parcels: Array<{ UPI: string | null }>;
+  /** `end_date`: when the parcel's life ended: GIS's end_date field if the layer has one, else the registrar's approval time, else the time the change was posted. */
+  retired_parcels: Array<{ UPI: string | null; end_date: string | null }>;
   records: Array<{ name: string | null; recorded_date: string | null }>;
   completed_at: string | null;
   detected_at: string;

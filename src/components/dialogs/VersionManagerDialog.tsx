@@ -7,6 +7,7 @@ import { ConfirmDialog } from "./ConfirmDialog";
 import { calciteInput } from "../../utils/calciteInput";
 import { LaisTransactionsDialog } from "./LaisTransactionsDialog";
 import { isLaisVersionName } from "../../gis/version-management/laisVersions";
+import { openVersion } from "../../gis/version-management/openVersion";
 
 const fmt = (t?: number) => (t ? new Date(t).toLocaleString("en-GB") : "—");
 
@@ -49,6 +50,9 @@ export function VersionManagerDialog() {
     if (open) {
       void versionSession.refreshVersions();
       setSelected(useEditing.getState().current);
+    } else {
+      // The LAIS list lives in this window: it closes with it (opening a version closes both).
+      setLaisOpen(false);
     }
   }, [open]);
 
@@ -223,10 +227,15 @@ export function VersionManagerDialog() {
                   icon-start="switch"
                   disabled={onCurrent || !!busy || (session === "editing" && pending > 0) || undefined}
                   title={session === "editing" && pending > 0 ? "Save or discard edits first" : undefined}
-                  onClick={() => void act(() => versionSession.switchTo(selected))}
+                  onClick={() => void act(() => openVersion(selected))}
                 >
                   Switch to this version
                 </calcite-button>
+                {isLaisVersionName(selected.name) && (
+                  <div className="muted" style={{ fontSize: 12, flexBasis: "100%" }}>
+                    A LAIS transaction's version: switching closes this window, zooms to its parcel, creates its record and starts editing. Only the transaction's own kind of edit, on its UPI, is allowed.
+                  </div>
+                )}
                 {canManage && !selIsDefault && (
                   <calcite-button scale="s" appearance="outline" kind="danger" icon-start="trash" disabled={onCurrent || !!busy || undefined} onClick={() => setConfirm({ kind: "delete", id: selected })}>
                     Delete

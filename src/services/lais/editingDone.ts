@@ -82,6 +82,16 @@ export async function previewEditingDone(transactionId: string): Promise<Editing
   }
 }
 
+/**
+ * A LAIS version this server has no record of (LAIS submitted to another copy of the API): record it here so Editing
+ * done can be sent. The server reads the transaction from the version's name and description; nothing changes in GIS.
+ */
+export const adoptLaisVersion = (versionName: string, UPIs?: string[]) =>
+  apiFetch<{ adopted: boolean; transaction: { Transaction_ID: string; Transaction_Type: string; UPIs: string[]; version_name: string } }>("/lais-editing/transactions/adopt", {
+    method: "POST",
+    json: { version_name: versionName, ...(UPIs ? { UPIs } : {}) },
+  });
+
 export const sendEditingDone = (transactionId: string) =>
   apiFetch<{ editing_done: EditingDoneView; warnings: string[] }>(`/lais-editing/transactions/${encodeURIComponent(transactionId)}/editing-done`, {
     method: "POST",

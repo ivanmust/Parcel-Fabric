@@ -77,6 +77,10 @@ function decidable(entry: LedgerEntry | undefined, transactionId: string, eventI
   if (!done || done.status !== "delivered") {
     throw new DecisionError(409, "NOT_SUBMITTED", "GIS has not sent this transaction's work for approval yet. Save it, then use Edits done and wait for LAIS to receive the notification.");
   }
+<<<<<<< HEAD
+=======
+  // No event_id means "the latest work GIS sent"; one that is given must be that work.
+>>>>>>> 737836b146f8b489697b5618c8cc366c5760b72e
   if (eventId && eventId.toLowerCase() !== done.eventId.toLowerCase()) {
     throw new DecisionError(409, "EVENT_MISMATCH", `event_id is not the latest work GIS sent for this transaction. Decide on event ${done.eventId}.`, { latest_event_id: done.eventId });
   }
@@ -165,11 +169,15 @@ async function highestInView(token: string, schema: LayerSchema, cell: string, g
   return highest;
 }
 
-/** The cell for the new UPIs: the one LAIS named, else the parents' cell, else the one the parcels' cell name is used with. */
+/**
+ * The cell for the new UPIs: always the parents' cell (the UPI prefix of the parent parcels), whatever
+ * "cell" LAIS sent. LAIS's "cell" is used only when the parents cannot decide (several cells, or no
+ * parent), then the cell the parcels' cell name is used with.
+ */
 async function cellFor(token: string, schema: LayerSchema, payload: EditingDoneBody, chosen: string | undefined, version: string): Promise<string> {
-  if (chosen) return chosen;
   const parents = unique(payload.parent_parcels.map((p) => p.UPI).filter((u): u is string => !!u && UPI_PATTERN.test(u)).map(prefixOf)).sort();
   if (parents.length === 1) return parents[0]!;
+  if (chosen) return chosen;
   if (parents.length > 1) {
     throw new DecisionError(409, "CELL_REQUIRED", `The parcels are in several cells (${parents.join(", ")}). Approve again with "cell" set to the one the new UPIs belong to.`, { cells: parents });
   }
@@ -227,9 +235,6 @@ export async function approveTransaction(token: string, transactionId: string, i
       throw new DecisionError(409, "ALREADY_POSTED", "This transaction's change is already in the official data (posted in GIS without approval). Nothing was changed.");
     }
     const previous = entry.approval;
-    if (previous && input.cell && previous.cell && input.cell !== previous.cell && previous.upis.some((u) => u.assigned)) {
-      throw new DecisionError(409, "CELL_ALREADY_CHOSEN", `An earlier attempt already numbered the new UPIs in cell ${previous.cell}. Approve again without "cell" or with that cell.`, { approval: approvalView(previous) });
-    }
     // An earlier attempt may have posted and then failed before recording it (crash, verification
     // read): if its new parcels are in sde.DEFAULT with the planned UPIs, the approval is complete.
     if (previous?.status === "approving" && previous.eventId === done.eventId && previous.upis.length && NEW_UPIS.has(entry.Transaction_Type)) {
@@ -339,6 +344,10 @@ export async function approveTransaction(token: string, transactionId: string, i
         if (Object.keys(change).length) updates.push({ [oid]: row![oid], ...change });
       }
 
+      // The approval moment is also the end of the replaced parcels' life: written in the same session as the UPIs.
+      const approvedAt = new Date();
+      updates.push(...(await endDateUpdates(token, schema, entry, version, approvedAt)));
+
       try {
         await writeAndPost(token, version, updates);
       } catch (error) {
@@ -352,7 +361,7 @@ export async function approveTransaction(token: string, transactionId: string, i
         await putEntry({ ...entry, approval: { ...attempt, lastError: "Posted, but the new parcels are not all in sde.DEFAULT with their UPIs" } }, { keepUpdatedAt: true });
         throw new ArcGisError("The version was posted but the new parcels are not all in sde.DEFAULT with their UPIs");
       }
-      const approved: Approval = { ...attempt, status: "approved", approvedAt: new Date().toISOString() };
+      const approved: Approval = { ...attempt, status: "approved", approvedAt: approvedAt.toISOString() };
       await putEntry({ ...entry, approval: approved });
       logger.info({ transactionId, eventId: done.eventId, cell, upis: upis.map((u) => u.UPI), by: input.approvedBy }, "LAIS approval: UPIs assigned and version posted");
       void writeAudit({
@@ -368,6 +377,25 @@ export async function approveTransaction(token: string, transactionId: string, i
     // Numbering and posting in one cell happen one approval at a time, so two never take the same number.
     return cell ? withLock(`upi-cell:${cell}`, run) : run();
   });
+}
+
+/**
+ * end_date = the approval timestamp, on the parcels this transaction replaced (retired in the version
+ * by a subdivision or merge) that have no end_date yet. A boundary correction keeps its parcel current,
+ * so it ends nothing; a layer without an end_date field is left alone.
+ */
+async function endDateUpdates(token: string, schema: LayerSchema, entry: LedgerEntry, version: VersionRef, approvedAt: Date): Promise<Attributes[]> {
+  const field = plotField(schema, "end_date");
+  if (entry.Transaction_Type === "CorrectBoundaries" || !entry.objectIds.length) return [];
+  if (!field) {
+    // Not an error (the approval goes on), but nothing can be stored: the API still reports end_date to LAIS.
+    logger.warn({ transactionId: entry.Transaction_ID }, "LAIS approval: the Parcel layer has no end_date field, so the end date of the replaced parcel is NOT stored in GIS (add an end_date date field to the layer)");
+    return [];
+  }
+  const oid = schema.objectIdField;
+  const replaced = await query(token, `${oid} IN (${entry.objectIds.join(",")}) AND ${schema.fields.retiredBy} IS NOT NULL`, [oid, field], version.name);
+  const value = schema.fieldTypes[field] === "esriFieldTypeDate" ? approvedAt.getTime() : approvedAt.toISOString();
+  return replaced.filter((r) => r[field] == null).map((r) => ({ [oid]: r[oid], [field]: value }));
 }
 
 /** True when every parcel is current in sde.DEFAULT with the given UPI. */

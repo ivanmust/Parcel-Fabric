@@ -3,7 +3,7 @@ import { logger } from "../../../common/logging/logger.js";
 import { withLock } from "../../../common/utils/lock.js";
 import { allEntries, getEntry, putEntry } from "../repositories/ledger.repository.js";
 import { layerSchema, type LayerSchema } from "../repositories/plot-layer.repository.js";
-import { createVersion, editInVersion, findVersion, ownedVersions, type VersionRef } from "../repositories/version.repository.js";
+import { createVersion, editInVersion, findVersion, ownedVersions, type RecordWrite, type VersionRef } from "../repositories/version.repository.js";
 import type { LedgerEntry } from "../models/ledger-entry.model.js";
 import type { Attributes, FieldError, LaisSubmission, SubmitOutcome } from "../models/transaction.model.js";
 import { mergeNeighbourProblem, resolveParcels } from "./parcel-rules.js";
@@ -12,7 +12,7 @@ import { describeEntry, detectCompletion } from "./transaction-progress.js";
 import { shortVersionName, versionNameFor } from "./version-naming.js";
 
 /** Lock key: checking that parcels are free and recording a new transaction happen one at a time. */
-const NEW_SUBMISSIONS = "\u0000new-submissions";
+export const NEW_SUBMISSIONS = "\u0000new-submissions";
 
 const USED_ELSEWHERE = "Transaction_ID has already been used for a different transaction. Use a new Transaction_ID; existing records are not overwritten.";
 const INCONSISTENT = "GIS holds different transactions under this Transaction_ID. Contact the GIS integration administrator.";
@@ -83,7 +83,7 @@ async function answerRecorded(token: string, schema: LayerSchema, entry: LedgerE
   return { kind: "duplicate", record: await describeEntry(token, schema, entry, version, posted.rows) };
 }
 
-function transactionFields(schema: LayerSchema, input: LaisSubmission, version: VersionRef): Attributes {
+function transactionFields(schema: LayerSchema, input: LaisSubmission, version: Pick<VersionRef, "name">): Attributes {
   const f = schema.fields;
   return {
     [f.transactionId]: input.Transaction_ID,
@@ -95,6 +95,22 @@ function transactionFields(schema: LayerSchema, input: LaisSubmission, version: 
     [f.versionName]: version.name,
     ...(input.Transaction_Status ? { [f.transactionStatus]: input.Transaction_Status } : {}),
   };
+}
+
+/**
+ * The transaction as a row of the Records table, named after the version (the Parcel Fabric record of the
+ * work). Only the fields that table has are written; without a transaction_id field there is no row.
+ */
+export function recordFor(schema: LayerSchema, input: LaisSubmission, version: Pick<VersionRef, "name">): RecordWrite | undefined {
+  const r = schema.records;
+  if (!r || !r.transactionIdField) return undefined;
+  const attributes: Attributes = { [r.nameField]: shortVersionName(version.name) };
+  if (r.recordedDateField) attributes[r.recordedDateField] = Date.parse(input.Transaction_Date);
+  for (const [parcelField, value] of Object.entries(transactionFields(schema, input, version))) {
+    const field = r.fields[parcelField.toLowerCase()];
+    if (field) attributes[field] = value;
+  }
+  return { url: r.url, objectIdField: r.objectIdField, nameField: r.nameField, attributes };
 }
 
 function versionDescription(input: LaisSubmission): string {
@@ -129,7 +145,7 @@ async function recordSubmission(
 
   if (writesAttributes() && !current.attributesWritten && objectIds.length) {
     const fields = transactionFields(schema, input, version);
-    await editInVersion(token, version, objectIds.map((objectId) => ({ [schema.objectIdField]: objectId, ...fields })));
+    await editInVersion(token, version, objectIds.map((objectId) => ({ [schema.objectIdField]: objectId, ...fields })), recordFor(schema, input, version));
     current = await putEntry({ ...current, attributesWritten: true });
   }
   logger.info({ transactionId: input.Transaction_ID, version: version.name, objectIds, mode: config.LAIS_WRITE_MODE }, "LAIS transaction accepted");

@@ -59,8 +59,8 @@ Section "4. Can Node on this server reach ArcGIS and sign in the LAIS account?"
 $probe = Join-Path $env:TEMP "parcel-probe.mjs"
 @'
 const E = process.env;
-const portal = (E.PORTAL_URL || "https://esrirw.rw/portal").replace(/\/+$/, "");
-const server = (E.ARCGIS_SERVER_URL || "https://esrirw.rw/server").replace(/\/+$/, "");
+const portal = (E.PORTAL_URL || "https://gis.qtglobal.rw/portal").replace(/\/+$/, "");
+const server = (E.ARCGIS_SERVER_URL || "https://gis.qtglobal.rw/server").replace(/\/+$/, "");
 const referer = E.LAIS_ARCGIS_REFERER || "http://localhost:5174";
 const why = (e) => (e.cause && (e.cause.code || e.cause.message)) || e.message;
 try { const r = await fetch(`${server}/rest/info?f=json`, { signal: AbortSignal.timeout(15000) }); console.log("ArcGIS Server reachable: HTTP", r.status); }

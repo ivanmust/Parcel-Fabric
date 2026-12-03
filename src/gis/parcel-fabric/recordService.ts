@@ -5,6 +5,8 @@ import { useEditing, type ActiveRecord } from "../../stores/editingStore";
 import { useApp } from "../../stores/appStore";
 import { describeArcGISError } from "../../services/arcgis/serviceMetadata";
 import { audit } from "../../services/audit/audit";
+import { prepareLaisRecord, type LaisRecordPlan } from "../../services/lais/laisRecords";
+import { activeScope } from "../version-management/transactionScope";
 import { asShownOnMap, hasField, sqlString } from "../layers/query";
 
 /** Fabric layers whose new features should carry the active record in `createdbyrecord`. */
@@ -90,8 +92,54 @@ export const recordService = {
     return row;
   },
 
+  /**
+   * Start editing a LAIS transaction's version: have its record (a row of the Records table, named after the
+   * version, carrying the transaction fields the API supplies) and make it the active record. The row is added
+   * in this edit session only when the version does not have it yet. Any other version: nothing happens and
+   * the editor keeps making records by hand. Returns the record, or null.
+   */
+  async ensureLaisRecord(versionName: string, known?: LaisRecordPlan | null): Promise<RecordRow | null> {
+    useEditing.getState().patch({ autoRecordFor: null });
+    const layer = recordsLayer();
+    if (!layer || useEditing.getState().session !== "editing") return null;
+    const plan = known ?? (await prepareLaisRecord(versionName));
+    if (!plan.lais_transaction || !plan.record) return null;
+
+    await layer.load();
+    const nameField = layer.displayField ?? "name";
+    const find = (extra?: { objectIds: number[] }) =>
+      layer.queryFeatures(asShownOnMap(layer, { ...(extra ?? { where: `${nameField} = ${sqlString(plan.record!.name)}` }), outFields: ["*"], returnGeometry: false, num: 1 }));
+
+    let found = (await find()).features[0];
+    let created = false;
+    if (!found) {
+      const attributes = Object.fromEntries(Object.entries(plan.record.attributes).filter(([field]) => hasField(layer, field)));
+      const result = await layer.applyEdits({ addFeatures: [{ attributes } as never] });
+      const added = result.addFeatureResults[0];
+      if (!added || added.error) {
+        audit("record.auto-create", "failure", plan.record.name, { error: added?.error?.message });
+        throw new Error(added?.error?.message ?? "The server did not create the record.");
+      }
+      found = (await find({ objectIds: [added.objectId as number] })).features[0];
+      created = true;
+    }
+    if (!found) throw new Error(`The record ${plan.record.name} could not be read back.`);
+    const row = toRow(layer, found);
+    recordService.setActive({ objectId: row.objectId, globalId: row.globalId, name: row.name });
+    useEditing.getState().patch({ autoRecordFor: plan.transaction_id });
+    if (created) audit("record.auto-create", "success", row.name, { objectId: row.objectId, globalId: row.globalId, transactionId: plan.transaction_id });
+    useApp.getState().log("info", "records", created ? `Record ${row.name} created for transaction ${plan.transaction_id}` : `Record ${row.name} activated for transaction ${plan.transaction_id}`);
+    return row;
+  },
+
   /** Set (or clear) the active record; new fabric features get it in `createdbyrecord`. */
   setActive(record: ActiveRecord | null) {
+    // A LAIS transaction's version is edited under its own record only.
+    const scope = activeScope();
+    if (scope && record?.name !== scope.recordName) {
+      useApp.getState().notify("warning", "Record locked", `This version belongs to the ${scope.type} transaction ${scope.transactionId}: its record${scope.recordName ? ` (${scope.recordName})` : ""} is the only one that can be active.`);
+      return;
+    }
     useEditing.getState().patch({ activeRecord: record });
     for (const info of layerRegistry.all()) {
       if (!info.fabricRole || !RECORD_STAMPED_ROLES.has(info.fabricRole)) continue;

@@ -1,5 +1,7 @@
 import { create } from "zustand";
 import type { VersionIdentifier, VersionInfo } from "@arcgis/core/versionManagement/support/jsonTypes.js";
+import type { TransactionScope } from "../gis/version-management/transactionRules";
+import type { LaisRecordPlan } from "../services/lais/laisRecords";
 
 export type SessionState = "unavailable" | "reading" | "starting" | "editing" | "stopping";
 
@@ -56,8 +58,22 @@ interface EditingState {
   fabricOpsInSession: number;
   busy: string | null;
   activeRecord: ActiveRecord | null;
+<<<<<<< HEAD
   /** LAIS version whose transaction has been copied into the KGL records table. */
   kglRecordVersion: string | null;
+=======
+  /** The transaction whose record was made and activated automatically on Start editing (a LAIS version); the New record button is hidden. */
+  autoRecordFor: string | null;
+  /**
+   * The LAIS transaction the current version belongs to (null for any other version): its edits are limited
+   * to the transaction's type and UPIs (see transactionScope). Read when the version is switched to.
+   */
+  transactionScope: TransactionScope | null;
+  /** The record plan the scope was read with, so starting the edit session does not ask the server again. */
+  transactionPlan: LaisRecordPlan | null;
+  /** Set when the version looks like a LAIS transaction's but the transaction could not be read: editing stays off. */
+  transactionScopeError: string | null;
+>>>>>>> 737836b146f8b489697b5618c8cc366c5760b72e
   history: EditHistoryEntry[];
   selection: SelectionSummary[];
   selectionMode: SelectionMode;
@@ -94,7 +110,14 @@ export const useEditing = create<EditingState>((set, get) => ({
   fabricOpsInSession: 0,
   busy: null,
   activeRecord: null,
+<<<<<<< HEAD
   kglRecordVersion: null,
+=======
+  autoRecordFor: null,
+  transactionScope: null,
+  transactionPlan: null,
+  transactionScopeError: null,
+>>>>>>> 737836b146f8b489697b5618c8cc366c5760b72e
   history: [],
   selection: [],
   selectionMode: "new",

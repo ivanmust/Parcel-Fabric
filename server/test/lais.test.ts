@@ -14,9 +14,9 @@ import type { Server } from "node:http";
 const KEY = "test-lais-key-0123456789abcdef0123456789abcdef";
 const PORTAL = "https://fake-gis.test/portal";
 const SERVER = "https://fake-gis.test/server";
-const PLOT = `${SERVER}/rest/services/ParcelFabric/FeatureServer/17`;
-const VMS = `${SERVER}/rest/services/ParcelFabric/VersionManagementServer`;
-const RECORDS = `${SERVER}/rest/services/ParcelFabric/FeatureServer/2`;
+const PLOT = `${SERVER}/rest/services/ParcelFabric_POC/FeatureServer/17`;
+const VMS = `${SERVER}/rest/services/ParcelFabric_POC/VersionManagementServer`;
+const RECORDS = `${SERVER}/rest/services/ParcelFabric_POC/FeatureServer/2`;
 const REFERER = "https://gis-api.test";
 const WEBHOOK = "https://lais-webhook.test/editing-done";
 const WEBHOOK_KEY = "key-issued-by-lais-0123456789";
@@ -43,7 +43,7 @@ Object.assign(process.env, {
 
 type Attrs = Record<string, unknown>;
 interface Call { url: string; params: Record<string, string>; referer: string | null }
-interface FakeVersion { name: string; guid: string; access: string; saved: Map<number, Attrs>; pending: Map<number, Attrs> | null }
+interface FakeVersion { name: string; guid: string; access: string; saved: Map<number, Attrs>; pending: Map<number, Attrs> | null; description?: string }
 
 const FIELDS = [
   { name: "objectid" }, { name: "name" }, { name: "transaction_id", length: 50 },
@@ -68,13 +68,22 @@ const FIELDS = [
   { name: "last_edited_date", type: "esriFieldTypeDate" },
   { name: "last_edited_user" },
   { name: "editing_status", domain: { codedValues: [{ code: "Edits done", name: "Edits done" }] } },
+  { name: "end_date", type: "esriFieldTypeDate" },
 ];
+const RECORD_FIELDS = [
+  { name: "objectid" }, { name: "name" }, { name: "recordeddate" }, { name: "globalid" }, { name: "transaction_id" },
+  { name: "transaction_type" }, { name: "transaction_status" }, { name: "transaction_date" }, { name: "case_" },
+  { name: "validation_message" }, { name: "version_status" }, { name: "version_name" },
+];
+<<<<<<< HEAD
 const RECORD_FIELDS = [
   { name: "objectid" }, { name: "name" }, { name: "recordeddate" }, { name: "globalid" },
   { name: "transaction_id", length: 50 }, { name: "transaction_type" }, { name: "transaction_status" },
   { name: "transaction_date" }, { name: "case_" }, { name: "validation_message" },
   { name: "version_status" }, { name: "version_name" },
 ];
+=======
+>>>>>>> 737836b146f8b489697b5618c8cc366c5760b72e
 
 const fake = {
   calls: [] as Call[],
@@ -284,12 +293,12 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
     return json({ features, ...(geometry ? { spatialReference: { wkid: 32735 } } : {}) });
   }
   if (url === `${VMS}/versionInfos`) {
-    return json({ versions: fake.versions.filter((v) => v.name.startsWith(`${params.ownerFilter}.`)).map((v) => ({ versionName: v.name, versionGuid: v.guid, access: v.access })) });
+    return json({ versions: fake.versions.filter((v) => v.name.startsWith(`${params.ownerFilter}.`)).map((v) => ({ versionName: v.name, versionGuid: v.guid, access: v.access, description: v.description })) });
   }
   if (url === `${VMS}/create`) {
     const name = `${OWNER}.${params.versionName}`;
     if (fake.versions.some((v) => v.name.toLowerCase() === name.toLowerCase())) return json({ error: { code: 500, message: "Version already exists" } });
-    const v: FakeVersion = { name, guid: `{${crypto.randomUUID().toUpperCase()}}`, access: params.accessPermission!, saved: new Map(), pending: null };
+    const v: FakeVersion = { name, guid: `{${crypto.randomUUID().toUpperCase()}}`, access: params.accessPermission!, saved: new Map(), pending: null, description: params.description };
     fake.versions.push(v);
     return json({ success: true, versionInfo: { versionName: v.name, versionGuid: v.guid, access: v.access } });
   }
@@ -343,6 +352,21 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
       v.pending = null;
     }
     return json({ success: true });
+  }
+  if (url === `${RECORDS}/applyEdits`) {
+    if (!params.gdbVersion) return json({ error: { code: 400, message: "TEST GUARD: applyEdits without gdbVersion would edit DEFAULT" } });
+    const v = fake.versions.find((x) => x.name === params.gdbVersion);
+    if (!v?.pending) return json({ error: { code: 400, message: "not in an edit session" } });
+    const rows = fake.versionRecords.get(v.name) ?? [];
+    if (params.adds) {
+      const added = JSON.parse(params.adds) as Array<{ attributes: Attrs }>;
+      added.forEach((a, i) => rows.push({ objectid: 900 + rows.length + i, globalid: `{REC-${rows.length + i}}`, ...a.attributes }));
+      fake.versionRecords.set(v.name, rows);
+      return json({ addResults: added.map(() => ({ success: true })) });
+    }
+    const updated = JSON.parse(params.updates!) as Array<{ attributes: Attrs }>;
+    for (const u of updated) Object.assign(rows.find((r) => r.objectid === u.attributes.objectid) ?? {}, u.attributes);
+    return json({ updateResults: updated.map(() => ({ success: true })) });
   }
   if (url === `${PLOT}/applyEdits`) {
     if (!params.gdbVersion) return json({ error: { code: 400, message: "TEST GUARD: applyEdits without gdbVersion would edit DEFAULT" } });
@@ -548,8 +572,27 @@ describe("successful submission", () => {
     assert.equal(JSON.parse(edit!.params.updates!).length, 1);
 
     const order = fake.calls.map((c) => c.url.split("/").pop()).filter((s) => /^(startReading|startEditing|applyEdits|stopEditing|stopReading)$/.test(s!));
-    assert.deepEqual(order, ["startReading", "startEditing", "applyEdits", "stopEditing", "stopReading"]);
+    assert.deepEqual(order, ["startReading", "startEditing", "applyEdits", "applyEdits", "stopEditing", "stopReading"]);
     assert.equal(gisCalls("/stopEditing")[0]!.params.saveEdits, "true");
+
+    // The same transaction is saved as the version's row in the Records table, in the same edit session.
+    const recordEdit = fake.calls.find((c) => c.url === `${RECORDS}/applyEdits`)!;
+    assert.equal(recordEdit.params.gdbVersion, r.body.data.version_name);
+    assert.equal(recordEdit.params.sessionID, edit!.params.sessionID);
+    const record = JSON.parse(recordEdit.params.adds!)[0].attributes;
+    assert.deepEqual(record, {
+      name: "SUBV-LAIS-SUB-2026-00125-20261124",
+      recordeddate: Date.parse(valid.Transaction_Date),
+      transaction_id: valid.Transaction_ID,
+      transaction_type: "Subdivision",
+      transaction_status: "New",
+      transaction_date: Date.parse(valid.Transaction_Date),
+      case_: "Yes",
+      validation_message: "Validated by the LAIS integration API",
+      version_status: "VersionCreated",
+      version_name: r.body.data.version_name,
+    });
+    assert.equal(fake.records.length, 0, "DEFAULT must have no new record");
     assert.equal(fake.plots.get(1)!.transaction_id, undefined, "DEFAULT must be untouched");
     assert.ok(fake.calls.every((c) => c.referer === `${REFERER}/`), "every ArcGIS call must send the token's Referer");
   });
@@ -1030,7 +1073,8 @@ describe("completion: LAIS sees when GIS has posted the change, and the resultin
     const result = s.body.data.result;
     assert.deepEqual(result.parcels.map((p: any) => p.UPI), ["1/02/13/02/1101", null]);
     assert.deepEqual(result.parcels[0], { UPI: "1/02/13/02/1101", current: true, area_sqm: 500.12, province: null, district: "Gasabo", sector: null, cell: null, village: null });
-    assert.deepEqual(result.retired_parcels, [{ UPI: valid.UPI }]);
+    // posted by an editor (no approval, no end_date stored): the end date falls back to when the change was posted
+    assert.deepEqual(result.retired_parcels, [{ UPI: valid.UPI, end_date: new Date(EDITED).toISOString() }]);
     assert.deepEqual(result.records, [{ name: "SUBV-LAIS-SUB-2026-00125-20261124", recorded_date: "2026-11-26T00:00:00.000Z" }]);
     assert.equal(result.completed_at, new Date(EDITED).toISOString());
     assert.deepEqual(s.body.data.warnings.map((w: any) => w.code), ["UPI_MISSING"]);
@@ -1142,6 +1186,62 @@ describe("completion: LAIS sees when GIS has posted the change, and the resultin
     const l = await get("/transactions?updatedSince=yesterday&stage=Done&limit=0&page=2");
     assert.equal(l.status, 400);
     assert.deepEqual(l.body.errors.map((e: any) => `${e.field}:${e.code}`).sort(), ["limit:INVALID_LIMIT", "page:UNKNOWN_FIELD", "stage:INVALID_STAGE", "updatedSince:INVALID_DATE"]);
+  });
+});
+
+describe("start editing: the record of a LAIS version", () => {
+  const VERSION = "svc_lais.SUBV-LAIS-SUB-2026-00125-20261124";
+  const startEditing = async (body: unknown, token = "editor-token") => {
+    const res = await fetch(`${base.replace(/\/lais$/, "/lais-records")}/start-editing`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", ...client() },
+      body: JSON.stringify(body),
+    });
+    return { status: res.status, body: (await res.json()) as Record<string, any> };
+  };
+
+  test("a LAIS version answers the record to have, with the transaction fields; nothing is written", async () => {
+    assert.equal((await submit({ ...valid, Transaction_Status: "New" })).status, 201);
+    fake.calls = [];
+    const r = await startEditing({ version_name: VERSION });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(r.body.lais_transaction, true);
+    assert.equal(r.body.transaction_id, valid.Transaction_ID);
+    assert.equal(r.body.transaction_type, "Subdivision", "the editor is limited to this kind of edit");
+    assert.deepEqual(r.body.upis, [valid.UPI], "and to the parcels the transaction was started for");
+    assert.equal(r.body.record.name, "SUBV-LAIS-SUB-2026-00125-20261124");
+    assert.deepEqual(r.body.record.attributes, {
+      name: "SUBV-LAIS-SUB-2026-00125-20261124",
+      recordeddate: Date.parse(valid.Transaction_Date),
+      transaction_id: valid.Transaction_ID,
+      transaction_type: "Subdivision",
+      transaction_status: "New",
+      transaction_date: Date.parse(valid.Transaction_Date),
+      case_: "Yes",
+      validation_message: "Validated by the LAIS integration API",
+      version_status: "VersionCreated",
+      version_name: VERSION,
+    });
+    assert.equal(gisCalls("/applyEdits").length + gisCalls("/startEditing").length + gisCalls("/create").length, 0, "the editor's own session writes the row");
+  });
+
+  test("the short version name works, and Transaction_Status is left out when LAIS did not send it", async () => {
+    await submit(valid);
+    const r = await startEditing({ version_name: "SUBV-LAIS-SUB-2026-00125-20261124" });
+    assert.equal(r.body.lais_transaction, true);
+    assert.equal("transaction_status" in r.body.record.attributes, false);
+  });
+
+  test("a version that is not a LAIS transaction's → lais_transaction false, no record", async () => {
+    await submit(valid);
+    const r = await startEditing({ version_name: "gisa@esri_rw.MY-OWN-VERSION" });
+    assert.equal(r.status, 200);
+    assert.deepEqual(r.body, { lais_transaction: false, transaction_id: null, transaction_type: null, upis: [], record: null });
+  });
+
+  test("version_name is required; viewers cannot call it", async () => {
+    assert.equal((await startEditing({})).status, 400);
+    assert.equal((await startEditing({ version_name: VERSION }, "viewer-token")).status, 403);
   });
 });
 
@@ -1627,8 +1727,14 @@ describe("registrar's decision (LAIS → GIS): approve assigns UPIs and posts; r
     let r = await decide("approve", { event_id: crypto.randomUUID(), approved_by: "registrar.one" });
     assert.deepEqual([r.status, codes(r.body)], [409, ["FLOW_NOT_ENABLED"]]);
     cfg.LAIS_EDITING_DONE = "true";
+<<<<<<< HEAD
     r = await decide("approve", undefined);
     assert.deepEqual([r.status, codes(r.body)], [409, ["NOT_SUBMITTED"]]);
+=======
+    r = await decide("approve", { approved_by: 5, extra: 1, cell: "1/2" });
+    assert.equal(r.status, 422);
+    assert.deepEqual(codes(r.body).sort(), ["INVALID_CELL", "INVALID_TYPE", "UNKNOWN_FIELD"]);
+>>>>>>> 737836b146f8b489697b5618c8cc366c5760b72e
     r = await decide("reject", { event_id: "not-a-uuid", rejected_by: "registrar.one" });
     assert.deepEqual(codes(r.body).sort(), ["INVALID_EVENT_ID", "REQUIRED"]);
     assert.equal(gisCalls("/reconcile").length, 0);
@@ -1640,12 +1746,18 @@ describe("registrar's decision (LAIS → GIS): approve assigns UPIs and posts; r
     const r = await decide("approve", { event_id: eventId, approved_by: "registrar.one" });
     assert.equal(r.status, 200, JSON.stringify(r.body));
     assert.equal(r.body.success, true);
+    // end_date = the approval timestamp, on the replaced parcel only (not on the new ones)
+    assert.equal(fake.plots.get(1)!.end_date, Date.parse(r.body.data.approval.approved_at));
+    assert.equal(fake.plots.get(11)!.end_date, undefined);
+    assert.equal(fake.plots.get(12)!.end_date, undefined);
     // 9009 is the highest number in cell 1/02/13/02 (current and historic parcels)
     assert.deepEqual(r.body.data.approval.upis, [{ parcel_ref: "{G-11}", UPI: "1/02/13/02/9010" }, { parcel_ref: "{G-12}", UPI: "1/02/13/02/9011" }]);
     assert.deepEqual([r.body.data.approval.status, r.body.data.approval.approved_by, r.body.data.approval.cell], ["approved", "LAIS", "1/02/13/02"]);
     assert.equal(r.body.data.stage, "Posted");
     assert.deepEqual(r.body.data.result.parcels.map((p: any) => p.UPI), ["1/02/13/02/9010", "1/02/13/02/9011"]);
-    assert.deepEqual(r.body.data.result.retired_parcels, [{ UPI: "1/02/13/02/1001" }]);
+    // LAIS gets the same end_date that GIS stored on the replaced parcel
+    assert.deepEqual(r.body.data.result.retired_parcels, [{ UPI: "1/02/13/02/1001", end_date: r.body.data.approval.approved_at }]);
+    assert.equal((await laisView()).data.result.retired_parcels[0].end_date, r.body.data.approval.approved_at);
 
     // in sde.DEFAULT now: the new parcels with their UPIs and numbers, the parent retired
     assert.deepEqual([fake.plots.get(11)!.name, fake.plots.get(11)!.parcel_number, fake.plots.get(12)!.name], ["1/02/13/02/9010", 9010, "1/02/13/02/9011"]);
@@ -1791,11 +1903,26 @@ describe("registrar's decision (LAIS → GIS): approve assigns UPIs and posts; r
     assert.equal(fake.plots.get(11), undefined);
   });
 
+<<<<<<< HEAD
   test("approve without a body infers the cell from the parent parcel", async () => {
+=======
+  test("the new UPIs follow the parent UPI's cell, not the cell in the request body", async () => {
+>>>>>>> 737836b146f8b489697b5618c8cc366c5760b72e
     const eventId = await ready();
     const r = await decide("approve", undefined);
     assert.equal(r.status, 200, JSON.stringify(r.body));
+<<<<<<< HEAD
     assert.equal(r.body.data.approval.event_id, eventId);
+=======
+    assert.deepEqual(r.body.data.approval.upis.map((u: any) => u.UPI), ["1/02/13/02/9010", "1/02/13/02/9011"]);
+    assert.equal(r.body.data.approval.cell, "1/02/13/02");
+  });
+
+  test("event_id is optional on approve: the latest work GIS sent is approved", async () => {
+    await ready();
+    const r = await decide("approve", { approved_by: "r" });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+>>>>>>> 737836b146f8b489697b5618c8cc366c5760b72e
     assert.deepEqual(r.body.data.approval.upis.map((u: any) => u.UPI), ["1/02/13/02/9010", "1/02/13/02/9011"]);
   });
 
@@ -2090,6 +2217,243 @@ describe("subdivision completion webhook: reconciler (GIS → outbox) and delive
     const s = await dispatchDue(box, { url: APP_B, secrets: [APP_B_SECRET], timeoutMs: 2000, maxAttempts: 5, backoff: { baseMs: 30_000, maxMs: 3600_000 } });
     assert.equal(s.delivered, 1);
     assert.equal((await call("/events?status=delivered", "admin-1")).body.events.length, 1);
+  });
+});
+
+describe("parcel preview: the parent before the change and the resulting parcels after it, with their UPIs", () => {
+  const PLACE = { province: "Kigali City", district: "Gasabo", sector: "Remera", cell: "Nyarutarama", village: "Kamahwa" };
+  const VERSION = `${OWNER}.SUBV-LAIS-SUB-2026-00125-20261124`;
+  const editing = async (p: string, init: RequestInit = {}) => {
+    const res = await fetch(`${base.replace(/\/lais$/, "/lais-editing")}${p}`, { ...init, headers: { Authorization: "Bearer editor-token", "Content-Type": "application/json", ...client() } });
+    return { status: res.status, body: (await res.json()) as Record<string, any> };
+  };
+  const preview = async (id = valid.Transaction_ID, query = "", headers: Record<string, string> = { "x-api-key": KEY }) => {
+    const res = await fetch(`${base}/transactions/${encodeURIComponent(id)}/parcel-preview${query}`, { headers: { ...client(), ...headers } });
+    const type = res.headers.get("content-type") ?? "";
+    return { status: res.status, type, body: type.includes("json") ? ((await res.json()) as Record<string, any>) : await res.text() };
+  };
+  /** The editor's subdivision of plot 1 into 11 + 12, saved in the transaction's version (not posted). */
+  function subdivideInVersion() {
+    const v = fake.versions.find((x) => x.name === VERSION)!;
+    Object.assign(fake.plots.get(1)!, { size: 100, globalid: "{G-1}", ...PLACE });
+    v.saved.set(1, { retiredbyrecord: "{REC-1}" });
+    for (const id of [11, 12]) v.saved.set(id, { objectid: id, globalid: `{G-${id}}`, name: null, createdbyrecord: "{REC-1}", size: 50, ...PLACE });
+    fake.versionRecords.set(VERSION, [{ globalid: "{REC-1}", name: VERSION.split(".")[1] }]);
+  }
+  const sendDone = async () => {
+    const r = await editing(`/transactions/${valid.Transaction_ID}/editing-done`, { method: "POST", body: "{}" });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    return r.body.editing_done.event_id as string;
+  };
+  const approve = async (eventId: string) => {
+    const res = await fetch(`${base}/transactions/${valid.Transaction_ID}/approve`, { method: "POST", headers: { "x-api-key": KEY, "Content-Type": "application/json", ...client() }, body: JSON.stringify({ event_id: eventId, approved_by: "registrar.one" }) });
+    return { status: res.status, body: (await res.json()) as Record<string, any> };
+  };
+
+  beforeEach(async () => {
+    cfg.LAIS_WRITE_MODE = "version-only";
+    cfg.LAIS_EDITING_DONE = "true";
+    assert.equal((await submit(valid)).status, 201);
+  });
+
+  test("X-API-Key required; unknown transaction 404; format checked", async () => {
+    assert.equal((await preview(valid.Transaction_ID, "", {})).status, 401);
+    const missing = await preview("NO-SUCH-ID");
+    assert.deepEqual([missing.status, codes(missing.body as Record<string, any>)], [404, ["NOT_FOUND"]]);
+    const bad = await preview(valid.Transaction_ID, "?format=png");
+    assert.deepEqual([bad.status, codes(bad.body as Record<string, any>)], [400, ["INVALID_FORMAT"]]);
+  });
+
+  test("before the editor saves anything: the parent parcel only, and the reason", async () => {
+    const r = await preview();
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    const d = (r.body as Record<string, any>).data;
+    assert.deepEqual([d.state, d.stage, d.version_name], ["awaiting_edit", "InReview", VERSION]);
+    assert.deepEqual(d.parent_parcels.map((p: any) => [p.UPI, p.upi_status]), [["1/02/13/02/1001", "assigned"]]);
+    assert.deepEqual(d.child_parcels, []);
+    assert.match(d.warnings.join(" "), /has not saved the work/);
+    assert.match(d.svg, /^<svg /);
+    assert.match(d.svg, /Nothing saved in the GIS version yet/);
+  });
+
+  test("the editor's subdivision in the version: parent before, two children after (UPIs pending), GeoJSON, totals, SVG", async () => {
+    subdivideInVersion();
+    const r = await preview();
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    const body = r.body as Record<string, any>;
+    assert.equal(body.success, true);
+    const d = body.data;
+    assert.deepEqual([d.Transaction_ID, d.Transaction_Type, d.state, d.stage, d.version_name], [valid.Transaction_ID, "Subdivision", "proposed", "InReview", VERSION]);
+    assert.deepEqual(d.parent_parcels.map((p: any) => [p.UPI, p.area_sqm, p.upi_status, p.geometry.type]), [["1/02/13/02/1001", 100, "assigned", "Polygon"]]);
+    assert.deepEqual(d.child_parcels.map((p: any) => [p.parcel_ref, p.UPI, p.upi_status, p.area_sqm, p.district, p.geometry.type]), [
+      ["{G-11}", null, "pending", 50, "Gasabo", "Polygon"],
+      ["{G-12}", null, "pending", 50, "Gasabo", "Polygon"],
+    ]);
+    assert.deepEqual(d.totals, { parent_area_sqm: 100, child_area_sqm: 100, difference_sqm: 0 });
+    assert.equal(d.bbox.length, 4);
+    assert.match(d.warnings.join(" "), /no UPI yet: GIS assigns them when the registrar approves/);
+    // the picture
+    assert.match(d.svg, /^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg"/);
+    assert.match(d.svg, /BEFORE · Parent parcel/);
+    assert.match(d.svg, /AFTER · Child parcels/);
+    assert.match(d.svg, /1\/02\/13\/02\/1001/);
+    assert.equal((d.svg.match(/UPI assigned at approval/g) ?? []).length, 2, "both children are in the legend");
+    assert.equal(gisCalls("/startEditing").length + gisCalls("/applyEdits").length, 0, "read-only");
+  });
+
+  test("format=svg: the image alone, image/svg+xml", async () => {
+    subdivideInVersion();
+    const r = await preview(valid.Transaction_ID, "?format=svg");
+    assert.equal(r.status, 200);
+    assert.match(r.type, /^image\/svg\+xml/);
+    assert.match(r.body as string, /^<svg /);
+    assert.match(r.body as string, /<\/svg>$/);
+  });
+
+  test("after the registrar approves: Posted, the official children with the UPIs GIS assigned", async () => {
+    subdivideInVersion();
+    const approved = await approve(await sendDone());
+    assert.equal(approved.status, 200, JSON.stringify(approved.body));
+    const r = await preview();
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    const d = (r.body as Record<string, any>).data;
+    assert.deepEqual([d.state, d.stage], ["posted", "Posted"]);
+    assert.deepEqual(d.parent_parcels.map((p: any) => p.UPI), ["1/02/13/02/1001"]);
+    assert.deepEqual(d.child_parcels.map((p: any) => [p.UPI, p.upi_status]), [["1/02/13/02/9010", "assigned"], ["1/02/13/02/9011", "assigned"]]);
+    assert.deepEqual(d.warnings, []);
+    assert.match(d.svg, /1\/02\/13\/02\/9010/);
+    assert.match(d.svg, /1\/02\/13\/02\/9011/);
+    assert.doesNotMatch(d.svg, /UPI assigned at approval/);
+  });
+
+  test("approval started but not posted (DEFAULT protected): the UPIs GIS already wrote in the version are shown", async () => {
+    subdivideInVersion();
+    const eventId = await sendDone();
+    fake.defaultProtected = true;
+    assert.equal((await approve(eventId)).status, 503);
+    const d = ((await preview()).body as Record<string, any>).data;
+    assert.equal(d.state, "proposed");
+    assert.deepEqual(d.child_parcels.map((p: any) => [p.UPI, p.upi_status]), [["1/02/13/02/9010", "assigned"], ["1/02/13/02/9011", "assigned"]]);
+  });
+
+  test("the version was removed without posting: Closed, nothing after", async () => {
+    fake.versions = [];
+    const d = ((await preview()).body as Record<string, any>).data;
+    assert.deepEqual([d.state, d.stage, d.child_parcels.length], ["closed", "Closed", 0]);
+    assert.match(d.warnings.join(" "), /no longer exists/);
+    assert.match(d.svg, /closed without posting/);
+  });
+
+  test("the editor is saving (version in use): 409 VERSION_IN_USE, retry later", async () => {
+    fake.versionLocked = true;
+    const r = await preview();
+    assert.deepEqual([r.status, codes(r.body as Record<string, any>)], [409, ["VERSION_IN_USE"]]);
+  });
+
+  test("the SVG escapes text and copes with parcels that have no boundary", async () => {
+    const { renderParcelPreviewSvg } = await import("../src/modules/lais/domain/parcel-preview-svg.js");
+    const parcel = { parcel_ref: null, UPI: null, upi_status: "pending" as const, area_sqm: null, province: null, district: null, sector: null, cell: null, village: null, geometry: null };
+    const svg = renderParcelPreviewSvg({
+      Transaction_ID: 'X<script>"&',
+      Transaction_Type: "Subdivision",
+      stage: "InReview",
+      state: "proposed",
+      version_name: "v<1>",
+      parent_parcels: [parcel],
+      child_parcels: [parcel, parcel],
+      totals: { parent_area_sqm: 0, child_area_sqm: 0, difference_sqm: 0 },
+      bbox: null,
+      warnings: [],
+      generated_at: "2026-12-01T00:00:00.000Z",
+    });
+    assert.doesNotMatch(svg, /<script>/);
+    assert.match(svg, /X&lt;script&gt;&quot;&amp;/);
+    assert.match(svg, /^<svg /);
+  });
+});
+
+describe("a LAIS version this server has no record of (LAIS submitted to another copy of the API): rebuild the record, then Editing done", () => {
+  const VERSION = `${OWNER}.SUBV-LAIS-SUB-2026-00125-20261124`;
+  const editing = async (p: string, init: RequestInit = {}) => {
+    const res = await fetch(`${base.replace(/\/lais$/, "/lais-editing")}${p}`, { ...init, headers: { Authorization: "Bearer editor-token", "Content-Type": "application/json", ...client() } });
+    return { status: res.status, body: (await res.json()) as Record<string, any> };
+  };
+  const adopt = (body: unknown) => editing("/transactions/adopt", { method: "POST", body: JSON.stringify(body) });
+  const listed = async () => ((await editing("/transactions")).body.transactions as Array<Record<string, any>>).map((t) => t.Transaction_ID);
+
+  beforeEach(async () => {
+    cfg.LAIS_WRITE_MODE = "version-only";
+    cfg.LAIS_EDITING_DONE = "true";
+    assert.equal((await submit(valid)).status, 201);
+    await resetLais(); // the version stays in GIS; this server's ledger forgets it
+  });
+
+  test("the editor cannot see it before; after adopting it is recorded from the version's name and description, and GIS is not changed", async () => {
+    assert.deepEqual(await listed(), []);
+    fake.calls = [];
+    const r = await adopt({ version_name: "SUBV-LAIS-SUB-2026-00125-20261124" });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.deepEqual(r.body, { adopted: true, transaction: { Transaction_ID: valid.Transaction_ID, Transaction_Type: "Subdivision", UPIs: [valid.UPI], version_name: VERSION } });
+    assert.deepEqual(await listed(), [valid.Transaction_ID]);
+    assert.equal(gisCalls("/startEditing").length + gisCalls("/applyEdits").length + gisCalls("/create").length, 0, "nothing written in GIS");
+    // a repeat changes nothing; the full version name works too
+    const again = await adopt({ version_name: VERSION });
+    assert.deepEqual([again.status, again.body.adopted], [200, false]);
+    assert.deepEqual(await listed(), [valid.Transaction_ID]);
+  });
+
+  test("then Editing done works for it, with the transaction's type, id and version", async () => {
+    assert.equal((await adopt({ version_name: VERSION })).status, 200);
+    const v = fake.versions.find((x) => x.name === VERSION)!;
+    Object.assign(fake.plots.get(1)!, { size: 100, globalid: "{G-1}" });
+    v.saved.set(1, { retiredbyrecord: "{REC-1}" });
+    for (const id of [11, 12]) v.saved.set(id, { objectid: id, globalid: `{G-${id}}`, name: null, createdbyrecord: "{REC-1}", size: 50 });
+    fake.versionRecords.set(VERSION, [{ globalid: "{REC-1}", name: VERSION.split(".")[1] }]);
+    const done = await editing(`/transactions/${valid.Transaction_ID}/editing-done`, { method: "POST", body: "{}" });
+    assert.equal(done.status, 200, JSON.stringify(done.body));
+    const sent = fake.webhook.calls[0]!.body;
+    assert.deepEqual([sent.Transaction_ID, sent.Transaction_Type, sent.version_name], [valid.Transaction_ID, "Subdivision", VERSION]);
+    assert.deepEqual(sent.parent_parcels.map((p: any) => p.UPI), [valid.UPI]);
+  });
+
+  test("when LAIS later sends the same transaction here it is recognised, not refused as another transaction", async () => {
+    assert.equal((await adopt({ version_name: VERSION })).status, 200);
+    const r = await submit(valid);
+    assert.deepEqual([r.status, codes(r.body)], [409, ["ALREADY_RECORDED"]]);
+    assert.equal(r.body.data.version_name, VERSION);
+    assert.equal(fake.versions.length, 1, "no second version");
+  });
+
+  test("not adopted: unknown version, a version that is not LAIS's, the parcel no longer current, the flow switched off", async () => {
+    let r = await adopt({ version_name: "SUBV-NO-SUCH-20261124" });
+    assert.deepEqual([r.status, r.body.error.code], [404, "version_not_found"]);
+    fake.versions.push({ name: `${OWNER}.edits00001`, guid: "{X}", access: "private", saved: new Map(), pending: null, description: "my own edits" });
+    r = await adopt({ version_name: "edits00001" });
+    assert.deepEqual([r.status, r.body.error.code], [422, "not_a_lais_version"]);
+    r = await adopt({});
+    assert.deepEqual([r.status, r.body.error.code], [400, "invalid_version_name"]);
+    Object.assign(fake.plots.get(1)!, { retiredbyrecord: "{OTHER}" });
+    r = await adopt({ version_name: VERSION });
+    assert.equal(r.status, 422, JSON.stringify(r.body));
+    assert.equal(r.body.error.code, "parcel_not_available");
+    assert.deepEqual(await listed(), []);
+    cfg.LAIS_EDITING_DONE = "false";
+    r = await adopt({ version_name: VERSION });
+    assert.deepEqual([r.status, r.body.error.code], [503, "feature_disabled"]);
+  });
+
+  test("a Merge of several parcels: the description only names the first, so all the UPIs must be given", async () => {
+    const merge = { UPIs: ["1/02/13/02/1001", "1/02/13/02/3003"], Transaction_ID: "MRG-2", Transaction_Type: "Merge", Transaction_Date: "2026-11-26T10:00:00+02:00" };
+    assert.equal((await submit(merge)).status, 201);
+    await resetLais();
+    const name = "MERG-MRG-2-20261126";
+    let r = await adopt({ version_name: name });
+    assert.deepEqual([r.status, r.body.error.code], [422, "upis_required"]);
+    r = await adopt({ version_name: name, UPIs: ["1/02/13/02/1001"] });
+    assert.deepEqual([r.status, r.body.error.code], [422, "upis_required"]);
+    r = await adopt({ version_name: name, UPIs: ["1/02/13/02/3003", "1/02/13/02/1001"] });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.deepEqual([r.body.transaction.Transaction_Type, r.body.transaction.UPIs.length], ["Merge", 2]);
   });
 });
 

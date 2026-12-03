@@ -11,7 +11,7 @@ export function configWarnings(c: Pick<AppConfig, "NODE_ENV" | "APP_ORIGINS" | "
 
   if (c.NODE_ENV === "production" && c.APP_ORIGINS.length && c.APP_ORIGINS.every(local)) {
     warnings.push(
-      `APP_ORIGINS has only local addresses (${c.APP_ORIGINS.join(", ")}): GIS editors signing in from the public web app are refused, so they cannot press "Editing done". Add the public origin, e.g. https://esrirw.rw.`,
+      `APP_ORIGINS has only local addresses (${c.APP_ORIGINS.join(", ")}): GIS editors signing in from the public web app are refused, so they cannot press "Editing done". Add the public origin, e.g. https://gis.qtglobal.rw.`,
     );
   }
   if (c.NODE_ENV === "production" && local(c.LAIS_ARCGIS_REFERER)) {

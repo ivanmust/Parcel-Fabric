@@ -24,7 +24,7 @@ const EnvSchema = z.object({
   PORTAL_URL: z.url().transform(trimSlash),
   ARCGIS_SERVER_URL: z.url().transform(trimSlash),
   ARCGIS_OAUTH_APP_ID: z.string().default(""),
-  PARCEL_SERVICE_PATH: z.string().min(1).default("ParcelFabric"),
+  PARCEL_SERVICE_PATH: z.string().min(1).default("ParcelFabric_POC"),
   /** Each service can be set on its own; empty = <ARCGIS_SERVER_URL>/rest/services/<PARCEL_SERVICE_PATH>/<Service>. */
   FEATURE_SERVER_URL: optionalUrl,
   MAP_SERVER_URL: optionalUrl,
@@ -96,8 +96,8 @@ export type AppConfig = Env & {
 function parseEnv(): Env {
   const parsed = EnvSchema.safeParse({
     ...process.env,
-    PORTAL_URL: process.env.PORTAL_URL ?? "https://esrirw.rw/portal",
-    ARCGIS_SERVER_URL: process.env.ARCGIS_SERVER_URL ?? "https://esrirw.rw/server",
+    PORTAL_URL: process.env.PORTAL_URL ?? "https://gis.qtglobal.rw/portal",
+    ARCGIS_SERVER_URL: process.env.ARCGIS_SERVER_URL ?? "https://gis.qtglobal.rw/server",
     APP_ORIGINS: process.env.APP_ORIGINS ?? "http://localhost:5174,http://127.0.0.1:5174",
   });
   if (!parsed.success) {

@@ -58,6 +58,8 @@ export async function findPosted(token: string, schema: LayerSchema, transaction
 export const VALIDATED = "Validated by the LAIS integration API";
 
 export function entryMatches(e: LedgerEntry, input: LaisSubmission): boolean {
+  // A rebuilt record only knows the day (from the version's name) and not the status: LAIS sending the same transaction later still matches.
+  if (e.adopted) return sameSet(e.UPIs, input.UPIs) && e.Transaction_Type === input.Transaction_Type && e.Transaction_Date.slice(0, 10) === input.Transaction_Date.slice(0, 10);
   return (
     sameSet(e.UPIs, input.UPIs) &&
     e.Transaction_Type === input.Transaction_Type &&

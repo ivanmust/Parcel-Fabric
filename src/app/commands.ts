@@ -7,12 +7,19 @@ import { editorBridge, isEditorWorkflowActive } from "../gis/editing/editorBridg
 import type { MapTool } from "../types/app";
 import { parcelFabricService } from "../gis/parcel-fabric/parcelFabricService";
 import { manualSplit } from "../gis/parcel-fabric/manualSplit";
+import { layerRegistry } from "../gis/layers/layerRegistry";
+import { assertParcelOperation, commandProblem } from "../gis/version-management/transactionScope";
 import { isLaisVersionName } from "../gis/version-management/laisVersions";
 import { sendEditingDoneAfterSave } from "../services/lais/editingDoneOnSave";
-import { afterSaveNotice } from "../services/lais/editingDoneNotice";
+import { afterSaveNotice, type AfterSaveOutcome } from "../services/lais/editingDoneNotice";
 
 const onlyParcelsSelected = (selection: { layerKey: string }[]) =>
   selection.length === 1 && parcelFabricService.isParcelLayer(selection[0]!.layerKey);
+
+const selectedParcelIds = () => {
+  const info = layerRegistry.byRole("parcel-polygon");
+  return info ? selectionService.getIds(info) : [];
+};
 
 /** Commands that need a confirmation dialog are raised as events and handled by <EditCommandDialogs/>. */
 export function requestConfirm(kind: "delete-selected" | "discard" | "stop-editing" | "start-default") {
@@ -29,15 +36,33 @@ async function guarded(label: string, fn: () => Promise<unknown>) {
 
 /** Save; on a LAIS transaction's version, then tell LAIS the edits are done. */
 async function saveAndSendEditingDone(versionName: string | null) {
-  await versionSession.save();
   const lais = useApp.getState().config?.features?.laisEditingDone && isLaisVersionName(versionName);
+<<<<<<< HEAD
   if (!lais || !versionName) return;
   try {
     const notice = afterSaveNotice(await sendEditingDoneAfterSave(versionName));
     if (notice) useApp.getState().notify(notice.kind, notice.title, notice.message);
   } catch (e) {
     useApp.getState().notify("warning", "Saved, but Edits done failed", (e as Error).message);
+=======
+  if (!lais || !versionName) {
+    await versionSession.save();
+    return;
+>>>>>>> 737836b146f8b489697b5618c8cc366c5760b72e
   }
+  // The server reads the saved version, which it cannot do while this browser holds the edit lock:
+  // send between the save and the restart of the edit session.
+  const outcome = await versionSession.saveThen(
+    async (): Promise<AfterSaveOutcome> => {
+      try {
+        return await sendEditingDoneAfterSave(versionName);
+      } catch (e) {
+        return { kind: "failed", transactionId: versionName, message: (e as Error).message };
+      }
+    },
+  );
+  const notice = afterSaveNotice(outcome);
+  if (notice) useApp.getState().notify(notice.kind, notice.title, notice.message);
 }
 
 /** Every toolbar button and keyboard shortcut dispatches through here. */
@@ -125,19 +150,31 @@ export function runCommand(id: string): void {
       void guarded("Modify", () => editorBridge.modify());
       break;
     // Parcels are split and merged with Parcel Fabric operations (lineage kept); other layers use the Editor.
+    // In a LAIS transaction's version only the transaction's own kind of edit, on its UPIs, gets this far.
     case "split":
-      if (onlyParcelsSelected(ed.selection)) ed.patch({ divideParcelOpen: true });
+      if (onlyParcelsSelected(ed.selection))
+        void guarded("Split", async () => {
+          await assertParcelOperation("divide", selectedParcelIds());
+          useEditing.getState().patch({ divideParcelOpen: true });
+        });
       else void guarded("Split", () => editorBridge.split());
       break;
     case "merge":
-      if (onlyParcelsSelected(ed.selection)) ed.patch({ mergeParcelsOpen: true });
+      if (onlyParcelsSelected(ed.selection))
+        void guarded("Merge", async () => {
+          await assertParcelOperation("merge", selectedParcelIds());
+          useEditing.getState().patch({ mergeParcelsOpen: true });
+        });
       else void guarded("Merge", () => editorBridge.merge());
       break;
-    case "delete":
+    case "delete": {
+      const notAllowed = commandProblem("delete");
       if (!editing) app.notify("warning", "Delete", "Start editing first.");
       else if (!ed.selection.length) app.notify("warning", "Delete", "Select the features to delete first.");
+      else if (notAllowed) app.notify("warning", "Delete", notAllowed);
       else requestConfirm("delete-selected");
       break;
+    }
     case "versions":
       ed.patch({ versionDialogOpen: true });
       break;

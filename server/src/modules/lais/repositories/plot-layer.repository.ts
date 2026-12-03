@@ -36,6 +36,9 @@ export interface RecordsSchema {
   nameField: string;
   recordedDateField?: string;
   transactionIdField?: string;
+  objectIdField: string;
+  /** Every field of the Records table: lower-case name → name as published. */
+  fields: Record<string, string>;
 }
 
 export interface LayerSchema {
@@ -77,7 +80,15 @@ async function readRecordsSchema(token: string, plotMeta: ArcGisJson): Promise<R
   const nameField = fields.get("name")?.name;
   const globalIdField = typeof meta.globalIdField === "string" ? meta.globalIdField : fields.get("globalid")?.name;
   if (!nameField || !globalIdField) return null;
-  return { url, globalIdField, nameField, recordedDateField: fields.get("recordeddate")?.name, transactionIdField: fields.get("transaction_id")?.name };
+  return {
+    url,
+    globalIdField,
+    nameField,
+    recordedDateField: fields.get("recordeddate")?.name,
+    transactionIdField: fields.get("transaction_id")?.name,
+    objectIdField: typeof meta.objectIdField === "string" && meta.objectIdField ? meta.objectIdField : (fields.get("objectid")?.name ?? "objectid"),
+    fields: Object.fromEntries([...fields.entries()].map(([lower, f]) => [lower, f.name])),
+  };
 }
 
 function readRequiredFields(byName: Map<string, FieldInfo>) {

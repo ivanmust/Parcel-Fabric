@@ -49,7 +49,7 @@ LAIS asks; the API never calls LAIS. `GET /api/lais/transactions/{Transaction_ID
 
 `stage`:
 - `InReview`: the change is not in sde.DEFAULT yet.
-- `Posted`: an editor did the work in the version and Reconcile & Post put it in sde.DEFAULT. `result` gives the resulting `parcels` (UPI, area, location, `current`), the `retired_parcels` (expired UPIs) and the Parcel Fabric `records`. The parcels are fixed when the API first sees the change. Their attributes are re-read on every call, so a UPI that GIS assigns later shows up and the `UPI_MISSING` warning goes.
+- `Posted`: an editor did the work in the version and Reconcile & Post put it in sde.DEFAULT. `result` gives the resulting `parcels` (UPI, area, location, `current`), the `retired_parcels` (expired UPIs, each with its `end_date`: the `end_date` stored in GIS if the Parcel layer has that field, else the registrar's approval time, else the time the change was posted) and the Parcel Fabric `records`. On approval GIS also writes `end_date` on the replaced parcel, but only when the Parcel layer has an `end_date` date field (the live layer 15 did not on 2026-12-01; the API logs a warning at approval). The parcels are fixed when the API first sees the change. Their attributes are re-read on every call, so a UPI that GIS assigns later shows up and the `UPI_MISSING` warning goes.
 - `Closed`: the version is gone and the change never reached sde.DEFAULT (cancelled). A resubmission does not recreate it.
 
 How the API finds the change, reading sde.DEFAULT only, with no licence needed:
@@ -61,14 +61,42 @@ How the API finds the change, reading sde.DEFAULT only, with no licence needed:
 
 `area_sqm` comes from `size`, or the shape area when `size` is empty. The location fields are empty on parcels the editor creates unless the editor fills them.
 
+<<<<<<< HEAD
 ## "Edits done": GIS tells LAIS the work is ready for approval (built; switched off)
+=======
+## Parcel preview: the parent before the change, the resulting parcels after it, with their UPIs (built)
+
+`GET /api/lais/transactions/{Transaction_ID}/parcel-preview[?format=json|svg]`, `X-API-Key` like the rest of the LAIS API. Read-only (it never edits or locks anything), so LAIS can call it whenever the registrar opens a transaction.
+
+- **Left (before):** the transaction's parcel(s) as they are in sde.DEFAULT, with UPI and area. **Right (after):** the parcels the GIS editor saved in the transaction's version (or, once posted, the official parcels), each with its UPI and area. Both sides use the same scale, and a dashed line on the right marks the original boundary.
+- `format=json` (default): the usual LAIS envelope; `data` has `state`, `stage`, `parent_parcels[]` and `child_parcels[]` (`UPI`, `upi_status`, `parcel_ref`, `area_sqm`, location, GeoJSON `geometry` in EPSG:4326), `totals`, `bbox`, `warnings[]` and `svg` (the picture as an SVG document, to show inline). Use the GeoJSON to draw your own map. `format=svg` returns the picture alone as `image/svg+xml`, usable as `<img src>` (the key is a header, so fetch it from your server and pass the image on).
+- **`state`:** `awaiting_edit` (the editor has not saved the subdivision yet: only the parent is drawn) · `proposed` (the editor's saved work; not official yet) · `posted` (official, in sde.DEFAULT) · `closed` (the version was removed without posting).
+- **`upi_status` of a resulting parcel:** `assigned` (GIS holds the UPI) · `planned` (reserved by the approval that is posting it) · `pending` (GIS assigns the UPI when the registrar approves; the picture says "UPI at approval"). So a parcel proposed by the editor has no UPI yet; after approve the same call shows the real ones.
+- **Errors:** `404 NOT_FOUND` (unknown Transaction_ID), `400 INVALID_FORMAT`, `409 VERSION_IN_USE` (the editor is saving: retry in a moment), `502` (GIS unavailable). `warnings[]` flags things like areas that do not add up, a subdivision with a single resulting parcel, or a CorrectBoundaries already posted (the original boundary is then no longer kept).
+
+## A LAIS version this server did not record
+
+The editors' send icon (LAIS transactions ▸ paper plane) only appears for transactions in this server's ledger (`server/data/lais/transactions.json`), which only `POST /api/lais/transactions` fills. If LAIS submitted to another copy of the API (or the ledger was lost), the version exists in GIS but this server has no record: the row shows "Not recorded on this server" and a **link icon** ("Register this version on this server"). It calls `POST /api/lais-editing/transactions/adopt` `{ "version_name", "UPIs"? }` (editors only; `LAIS_EDITING_DONE` on), which rebuilds the record from the version's own name (`{TYPE}-{CASE_NUMBER}-{DATE}`) and description (`LAIS {Type} UPI {first UPI}[ +n] {Transaction_ID}`), re-checks that the UPIs are current parcels, and changes nothing in GIS. After that the send icon works.
+
+- Only the **day** of the transaction is known (from the name); the time, offset and `Transaction_Status` LAIS sent are not kept by GIS. If LAIS later sends the same transaction here with the same type, UPIs and day, it is recognised (`409 ALREADY_RECORDED`).
+- A Merge or CorrectBoundaries over several parcels: the description names only the first UPI, so the request must carry all of them (`422 upis_required`).
+- Refused with `422 parcel_not_available` when a parcel is no longer current (already posted), `409 upi_in_transaction` when another open transaction holds it, `422 transaction_id_unreadable` when the description was cut short. Audit: `lais.transaction.adopt`.
+- This is a workaround. The real fix is for GIS and LAIS to use one API server, so that every submission is recorded where the editors work.
+
+## "Editing done": GIS tells LAIS the work is ready for approval (built; switched off)
+>>>>>>> 737836b146f8b489697b5618c8cc366c5760b72e
 
 The approval flow agreed with LAIS on 2026-11-26:
 1. LAIS submits the transaction; GIS creates its version (above).
 2. The GIS editor does the work in the version, saves it, and presses **Edits done** (Version Manager ▸ LAIS transactions). GIS generates an `event_id` and sends the proposed parcels to an endpoint LAIS hosts. **Built.** The preview is before sending, so its `event_id` remains null; the generated ID is shown in the confirmation after submission.
 3. The registrar decides in LAIS, which calls GIS (**built**, tested against the fake GIS; live posting needs the licence):
+<<<<<<< HEAD
    - `POST /api/lais/transactions/{id}/approve` (no request body): the transaction ID is in the path; GIS uses its latest delivered notification and records the approver as `LAIS`. GIS gives each new parcel its UPI inside the version (the next numbers of the parents' cell after the highest taken: by any parcel, current or historic, in sde.DEFAULT now or in the version — a version sees DEFAULT only as of its last reconcile — or reserved by another approval that has not finished; every page of the cell is read and checked against its count; approvals in one cell run one at a time), fills empty location fields from the parents, then reconciles and posts the version (conflicts abort; nothing is posted).
    - `POST /api/lais/transactions/{id}/reject` `{ "rejected_by", "reason", "event_id"? }`: `event_id` may be omitted to decide on the latest delivered notification. The rejection is recorded and shown to the editor, who revises the work in the same version and presses Edits done again (a new `event_id`). Nothing in GIS changes.
+=======
+   - `POST /api/lais/transactions/{id}/approve` `{ "approved_by", "event_id"?, "cell"? }` (no `event_id` = the latest work; `cell` only when the parents' UPIs give no single cell, otherwise the new UPIs follow the parent UPI): GIS gives each new parcel its UPI inside the version (the next numbers of the parents' cell after the highest taken: by any parcel, current or historic, in sde.DEFAULT now or in the version — a version sees DEFAULT only as of its last reconcile — or reserved by another approval that has not finished; every page of the cell is read and checked against its count; approvals in one cell run one at a time), fills empty location fields from the parents, then reconciles and posts the version (conflicts abort; nothing is posted).
+   - `POST /api/lais/transactions/{id}/reject` `{ "event_id", "rejected_by", "reason" }`: recorded and shown to the editor, who revises the work in the same version and presses Editing done again (a new `event_id`). Nothing in GIS changes.
+>>>>>>> 737836b146f8b489697b5618c8cc366c5760b72e
 4. The approve response is the transaction (stage `Posted`, result parcels) plus `approval.upis`: the UPI of each new parcel by `parcel_ref`.
 
 **Rules:** Approval uses the latest delivered notification. If the editor changed the work after sending it, approve refuses (`CHANGED_SINCE_SUBMISSION`) and the editor sends the revision. A failed approval (`RECONCILE_CONFLICT`, `VERSION_IN_USE`, GIS down) can be repeated and reuses the same UPIs; a repeat after success is `409 ALREADY_APPROVED` with the UPIs in `data`. GIS infers the cell from the parent parcels or proposed parcels. If it cannot (`CELL_REQUIRED`, such as a Merge across cells), the data must be corrected so GIS can infer the cell; approve has no request body. Audit: `lais.transaction.approve`, `lais.transaction.reject`, `lais.transaction.post`.
@@ -89,6 +117,23 @@ The approval flow agreed with LAIS on 2026-11-26:
 **Location on new parcels:** Divide and Merge do not copy province … village to the new parcels, and Assign UPIs (which used to fill them) moves to approval. The web app now copies the parents' location onto the new parcels right after a Divide or Merge, for each field on which all parents agree.
 
 Code: [editing-done.ts](../server/src/modules/lais/domain/editing-done.ts), [lais-editing.controller.ts](../server/src/modules/lais/controllers/lais-editing.controller.ts) (`/api/lais-editing`, signed-in editors or the API key), [src/components/dialogs/EditingDoneDialog.tsx](../src/components/dialogs/EditingDoneDialog.tsx).
+
+## Editing a transaction's version in the web app
+
+**Switch to this version** (Version Manager, or LAIS transactions ▸ Open version) does the whole start in one go: switches to the version, closes the version windows, goes to the map, zooms to the transaction's UPI(s) and selects them, starts editing (which creates the Parcel Fabric record named after the version), makes that record the active one (the Editing panel lists it, locked) and leaves the editor ready. A version that is not a LAIS transaction's only switches and closes the window.
+
+**What the editor may do there** is limited to the transaction, in the editor and again before every edit is sent to ArcGIS (so the Editor's forms, the attribute table and the Parcel Fabric dialogs are all held to it). The type and UPIs come from `POST /api/lais-records/start-editing` (`transaction_type`, `upis`), read when the version is switched to.
+
+| Transaction type | The only edit allowed | On |
+|---|---|---|
+| Subdivision | Divide (by area, width or a drawn line) | the transaction's UPI; the parts it creates can be divided again |
+| Merge | Merge | the transaction's UPIs |
+| CorrectBoundaries | Change (shape, attributes) | the transaction's UPIs and their lines and points |
+| CreatePlot | Create new parcels (and delete or change what the transaction created) | new parcels |
+
+Whatever the type, the parcels the transaction's own record created (the parts, the merged parcel, a new plot) may be given their UPI and attributes. Everything else is refused with a message naming the parcel or the operation, and nothing is sent to the server: another UPI, a Merge in a Subdivision, retiring or deleting parcels (except a CreatePlot's own), editing the Records table other than the transaction's own record, changing the active record. Each refusal is audited as `lais.edit-refused`. If the version looks like a LAIS transaction's but the transaction cannot be read (API down, or an API that does not send `transaction_type`), editing it stays switched off rather than unlimited. Versions that are not a LAIS transaction's are not limited.
+
+Code: [transactionRules.ts](../src/gis/version-management/transactionRules.ts) (the rules, unit-tested), [transactionScope.ts](../src/gis/version-management/transactionScope.ts) and [transactionGuard.ts](../src/gis/version-management/transactionGuard.ts) (enforcement), [openVersion.ts](../src/gis/version-management/openVersion.ts) (the switch workflow).
 
 ## Plot layer fields written (inside the version, `attributes` mode only)
 
