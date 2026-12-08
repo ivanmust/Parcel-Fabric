@@ -9,6 +9,7 @@
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "node --import @swc-node/register/esm-register --test test/*.test.ts",
+    "backup-data": "node --env-file-if-exists=.env dist/scripts/backupData.js",
     "inspect-services": "node --import @swc-node/register/esm-register --env-file-if-exists=.env src/scripts/inspectServices.ts",
     "mock-lais": "node --import @swc-node/register/esm-register src/scripts/mockLaisWebhook.ts",
     "mock-app-b": "node --import @swc-node/register/esm-register src/scripts/mockAppB.ts"

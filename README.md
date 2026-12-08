@@ -39,6 +39,7 @@ Open http://localhost:5174 and sign in with your Portal account.
 | `ARCGIS_OAUTH_APP_ID` | Optional OAuth 2.0 app registered in Portal. Without it the SDK sign-in dialog is used. |
 | `ROLE_GROUP_ADMIN` / `_EDITOR` / `_SURVEYOR` | Optional Portal group IDs that map users to application roles. |
 | `AUDIT_DIR` / `BOOKMARKS_DIR` | Where the audit log and per-user bookmarks are stored (default `data/audit`, `data/bookmarks`). |
+| `BACKUP_DIR` / `BACKUP_KEEP` | Where `backup-data` writes snapshots (default `backups`; best on another disk) and how many it keeps (default 14). See [Backups](#backups). |
 | `ARCGIS_USERNAME` / `ARCGIS_PASSWORD` | Used only by `inspect-services` and the end-to-end tests. Use a dedicated test account. Never commit them. |
 
 No database credentials are used. All GIS access goes through ArcGIS Enterprise services under the signed-in user's identity.
@@ -105,6 +106,42 @@ npm run dev
 ```
 
 The UI runs on `http://localhost:5174` and proxies `/api` to `http://127.0.0.1:4001` by default.
+
+## Backups
+
+The API keeps its own state in files: the LAIS transaction ledger and webhook outbox (`LAIS_DATA_DIR`), the audit log (`AUDIT_DIR`) and bookmarks (`BOOKMARKS_DIR`). Losing the ledger loses duplicate detection and the status of every LAIS transaction, so back these up daily:
+
+```powershell
+npm --prefix server run build          # the backup runs from server/dist, like the API
+npm --prefix server run backup-data
+```
+
+Each run writes `BACKUP_DIR/backup-<UTC time>/` with a `manifest.json` (every file with its SHA-256), keeps the newest `BACKUP_KEEP`, and records the run in `BACKUP_DIR/last-backup.json`, which [`/api/system/status`](#monitoring) reports. It is safe while the API runs and only reads the data folders. A damaged JSON file stops the run (exit code 1) instead of becoming the newest copy. `BACKUP_DIR` must not be inside a data folder; put it on another disk or a network share.
+
+To run it every night, create a task in Windows Task Scheduler, under the account that runs the API, with *Run whether user is logged on or not*:
+
+```powershell
+$action  = New-ScheduledTaskAction -Execute "npm.cmd" -Argument "run backup-data" -WorkingDirectory "C:\path\to\parcel\server"
+$trigger = New-ScheduledTaskTrigger -Daily -At 2am
+Register-ScheduledTask -TaskName "Parcel Fabric data backup" -Action $action -Trigger $trigger
+```
+
+**Restore:** stop the API, copy the `lais`, `audit` and `bookmarks` folders of the snapshot back to the folders listed in its `manifest.json`, start the API, then check `/api/system/status`.
+
+## Monitoring
+
+`GET /api/system/status` (administrators, or the `X-API-Key` header) checks, read-only:
+
+| Check | Critical (HTTP 503) | Warning (HTTP 200) |
+|---|---|---|
+| `arcgis` | ArcGIS Server does not answer | |
+| `data_folders` | a data folder cannot be read or written; < 200 MB free | < 1 GB free |
+| `lais_ledger` | the ledger cannot be read | |
+| `lais_edits_done` | | a notification to LAIS failed, was refused, or has been retrying for over an hour |
+| `subdivision_webhook` | | dead-lettered events, or events undelivered after an hour |
+| `backup` | | no backup yet, the last one failed, it is older than 26 hours, or `BACKUP_DIR` is misplaced |
+
+Point your monitoring tool (Uptime Kuma, Zabbix, PRTG…) at it with the key header: alert at once on HTTP 503, and during working hours on `"status":"warning"`. Each check's `detail` says what is wrong. The API key opens every endpoint, so run the monitor on a trusted host. `/api/health` stays public and unchanged; LAIS uses it as its connection test.
 
 ## Keyboard shortcuts
 

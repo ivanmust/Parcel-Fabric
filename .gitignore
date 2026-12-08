@@ -2,6 +2,7 @@ node_modules/
 dist/
 server/dist/
 server/data/
+server/backups/
 server/.env
 .env
 .env.*

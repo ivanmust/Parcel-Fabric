@@ -37,6 +37,10 @@ const EnvSchema = z.object({
   ROLE_GROUP_SURVEYOR: z.string().default(""),
   AUDIT_DIR: z.string().default("data/audit"),
   BOOKMARKS_DIR: z.string().default("data/bookmarks"),
+  /** Where `npm run backup-data` writes snapshots of the data folders. Best on another disk. */
+  BACKUP_DIR: z.string().default("backups"),
+  /** How many snapshots to keep; older ones are removed after a successful backup. */
+  BACKUP_KEEP: z.coerce.number().int().min(1).max(365).default(14),
 
   /** The API key (X-API-Key). It does not expire; it opens every endpoint. */
   LAIS_API_KEY: z.string().default(""),
