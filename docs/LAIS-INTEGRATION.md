@@ -61,9 +61,6 @@ How the API finds the change, reading sde.DEFAULT only, with no licence needed:
 
 `area_sqm` comes from `size`, or the shape area when `size` is empty. The location fields are empty on parcels the editor creates unless the editor fills them.
 
-<<<<<<< HEAD
-## "Edits done": GIS tells LAIS the work is ready for approval (built; switched off)
-=======
 ## Parcel preview: the parent before the change, the resulting parcels after it, with their UPIs (built)
 
 `GET /api/lais/transactions/{Transaction_ID}/parcel-preview[?format=json|svg]`, `X-API-Key` like the rest of the LAIS API. Read-only (it never edits or locks anything), so LAIS can call it whenever the registrar opens a transaction.
@@ -83,23 +80,17 @@ The editors' send icon (LAIS transactions ▸ paper plane) only appears for tran
 - Refused with `422 parcel_not_available` when a parcel is no longer current (already posted), `409 upi_in_transaction` when another open transaction holds it, `422 transaction_id_unreadable` when the description was cut short. Audit: `lais.transaction.adopt`.
 - This is a workaround. The real fix is for GIS and LAIS to use one API server, so that every submission is recorded where the editors work.
 
-## "Editing done": GIS tells LAIS the work is ready for approval (built; switched off)
->>>>>>> 737836b146f8b489697b5618c8cc366c5760b72e
+## "Edits done": GIS tells LAIS the work is ready for approval (built; switched off)
 
 The approval flow agreed with LAIS on 2026-11-26:
 1. LAIS submits the transaction; GIS creates its version (above).
 2. The GIS editor does the work in the version, saves it, and presses **Edits done** (Version Manager ▸ LAIS transactions). GIS generates an `event_id` and sends the proposed parcels to an endpoint LAIS hosts. **Built.** The preview is before sending, so its `event_id` remains null; the generated ID is shown in the confirmation after submission.
 3. The registrar decides in LAIS, which calls GIS (**built**, tested against the fake GIS; live posting needs the licence):
-<<<<<<< HEAD
-   - `POST /api/lais/transactions/{id}/approve` (no request body): the transaction ID is in the path; GIS uses its latest delivered notification and records the approver as `LAIS`. GIS gives each new parcel its UPI inside the version (the next numbers of the parents' cell after the highest taken: by any parcel, current or historic, in sde.DEFAULT now or in the version — a version sees DEFAULT only as of its last reconcile — or reserved by another approval that has not finished; every page of the cell is read and checked against its count; approvals in one cell run one at a time), fills empty location fields from the parents, then reconciles and posts the version (conflicts abort; nothing is posted).
+   - `POST /api/lais/transactions/{id}/approve` with an optional body `{ "approved_by"?, "event_id"?, "cell"? }`. With no body, GIS approves its latest delivered notification and records the approver as `LAIS`; `approved_by` names the registrar instead, `event_id` (if given) must be the latest notification, and `cell` is used only when the parents' UPIs give no single cell (otherwise the new UPIs follow the parent UPI). GIS gives each new parcel its UPI inside the version (the next numbers of the parents' cell after the highest taken: by any parcel, current or historic, in sde.DEFAULT now or in the version — a version sees DEFAULT only as of its last reconcile — or reserved by another approval that has not finished; every page of the cell is read and checked against its count; approvals in one cell run one at a time), fills empty location fields from the parents, then reconciles and posts the version (conflicts abort; nothing is posted).
    - `POST /api/lais/transactions/{id}/reject` `{ "rejected_by", "reason", "event_id"? }`: `event_id` may be omitted to decide on the latest delivered notification. The rejection is recorded and shown to the editor, who revises the work in the same version and presses Edits done again (a new `event_id`). Nothing in GIS changes.
-=======
-   - `POST /api/lais/transactions/{id}/approve` `{ "approved_by", "event_id"?, "cell"? }` (no `event_id` = the latest work; `cell` only when the parents' UPIs give no single cell, otherwise the new UPIs follow the parent UPI): GIS gives each new parcel its UPI inside the version (the next numbers of the parents' cell after the highest taken: by any parcel, current or historic, in sde.DEFAULT now or in the version — a version sees DEFAULT only as of its last reconcile — or reserved by another approval that has not finished; every page of the cell is read and checked against its count; approvals in one cell run one at a time), fills empty location fields from the parents, then reconciles and posts the version (conflicts abort; nothing is posted).
-   - `POST /api/lais/transactions/{id}/reject` `{ "event_id", "rejected_by", "reason" }`: recorded and shown to the editor, who revises the work in the same version and presses Editing done again (a new `event_id`). Nothing in GIS changes.
->>>>>>> 737836b146f8b489697b5618c8cc366c5760b72e
 4. The approve response is the transaction (stage `Posted`, result parcels) plus `approval.upis`: the UPI of each new parcel by `parcel_ref`.
 
-**Rules:** Approval uses the latest delivered notification. If the editor changed the work after sending it, approve refuses (`CHANGED_SINCE_SUBMISSION`) and the editor sends the revision. A failed approval (`RECONCILE_CONFLICT`, `VERSION_IN_USE`, GIS down) can be repeated and reuses the same UPIs; a repeat after success is `409 ALREADY_APPROVED` with the UPIs in `data`. GIS infers the cell from the parent parcels or proposed parcels. If it cannot (`CELL_REQUIRED`, such as a Merge across cells), the data must be corrected so GIS can infer the cell; approve has no request body. Audit: `lais.transaction.approve`, `lais.transaction.reject`, `lais.transaction.post`.
+**Rules:** Approval uses the latest delivered notification. If the editor changed the work after sending it, approve refuses (`CHANGED_SINCE_SUBMISSION`) and the editor sends the revision. A failed approval (`RECONCILE_CONFLICT`, `VERSION_IN_USE`, GIS down) can be repeated and reuses the same UPIs; a repeat after success is `409 ALREADY_APPROVED` with the UPIs in `data`. GIS infers the cell from the parent parcels or proposed parcels. If it cannot (`CELL_REQUIRED`, such as a Merge across cells), LAIS approves again with `cell` in the body, or the data is corrected so GIS can infer it. Audit: `lais.transaction.approve`, `lais.transaction.reject`, `lais.transaction.post`.
 
 **Licence:** the LAIS ArcGIS account needs the **Advanced Editing** user type extension; without it approve answers `503 GIS_NOT_CONFIGURED` and nothing is posted. Checked 2026-11-26 (evening): `qt_testing` now has it (GIS Professional Advanced, Publisher role); an edit in a version and a reconcile without post were accepted live, and a dry run on PS-E2E-LAIS-ED-192733 matched the work sent and would assign 1/02/13/02/3875–3876. The first real post is a change to DEFAULT: do it with QT on an agreed parcel.
 
@@ -152,11 +143,11 @@ Version name = `{TYPE}-{CASE_NUMBER}-{DATE}`: TYPE `SUBV` Subdivision · `MERG` 
 
 Field names are resolved case-insensitively from the live layer metadata; the API refuses to run (503) if the layer is not branch versioned, a field is missing, or the `case_`/`version_status` domains lack `Yes`/`VersionCreated`.
 
-## KGL records table row (when a GIS editor starts editing)
+## The transaction's record (when a GIS editor starts editing)
 
-After an editor successfully starts editing a LAIS transaction version, the web app calls `POST /api/lais-records/start-editing` with that full version name and edit-session ID. The authenticated API finds the accepted transaction in its ledger and creates its row in the same branch-version edit session in `kgl_records` (default `<FeatureServer>/2`, configurable with `LAIS_KGL_RECORDS_TABLE_URL`). This keeps the row in the transaction version; it is saved or discarded with the editor's other changes.
+When an editor switches to a LAIS transaction's version, the web app calls `POST /api/lais-records/start-editing` `{ "version_name" }` (signed-in users with feature-edit permission). The API finds the accepted transaction in its ledger and answers its `transaction_type` and `upis` (which limit editing, see above) and the Records row the version should have: `name` = the short version name, `recordeddate` = the transaction date, and the transaction fields (`transaction_id`, `transaction_type`, optional `transaction_status`, `transaction_date`, `case_`, `validation_message`, `version_status`, `version_name`) where the Records table has them. The API writes nothing.
 
-The row copies `transaction_id`, `transaction_type`, optional `transaction_status`, `transaction_date` (UTC), `case_ = Yes`, `validation_message`, `version_status = VersionCreated`, and the fully qualified `version_name`. It also sets the Parcel Fabric record `name` to the short version name and `recordeddate` to the transaction date; ArcGIS supplies its global ID. The table must be branch versioned and have the Parcel Fabric `name` and `globalid` fields. The endpoint is idempotent by `version_name`; once confirmed, the UI activates that record and hides **New record** for that version. It is restricted to signed-in users with feature-edit permission.
+On **Start editing** the web app adds that row in the editor's own branch-version edit session, if the version does not have it yet, and makes it the active record (listed, locked; **New record** is hidden). Because the row is written in the editor's session with the editor's token, it is saved or discarded with the editor's other changes and ArcGIS records the editor as its author. The Records table is found through the Plot layer's `CreatedByRecord` relationship; no setting is needed.
 
 ## Safety properties
 

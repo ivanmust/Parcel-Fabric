@@ -47,8 +47,6 @@ const EnvSchema = z.object({
   LAIS_ARCGIS_REFERER: z.url().default("http://localhost:5174"),
   /** The Plot layer of LAIS transactions. Empty = <Feature Server>/17. */
   LAIS_PARCEL_LAYER_URL: z.string().default(""),
-  /** The KGL records table. Empty = <Feature Server>/2. */
-  LAIS_KGL_RECORDS_TABLE_URL: optionalUrl,
   /** attributes: write the transaction fields on the Plot inside the version (needs Advanced Editing). version-only: only create the version. */
   LAIS_WRITE_MODE: z.enum(["version-only", "attributes"]).default("attributes"),
   LAIS_DATA_DIR: z.string().default("data/lais"),
@@ -90,7 +88,7 @@ export interface ServiceUrls {
 
 export type AppConfig = Env & {
   services: ServiceUrls;
-  lais: { plotLayerUrl: string; versionManagementUrl: string; kglRecordsTableUrl: string };
+  lais: { plotLayerUrl: string; versionManagementUrl: string };
 };
 
 function parseEnv(): Env {
@@ -147,7 +145,6 @@ function laisUrls(env: Env, services: ServiceUrls) {
   return {
     plotLayerUrl,
     versionManagementUrl: sameService ? services.versionManagementServer : `${serviceRoot}/VersionManagementServer`,
-    kglRecordsTableUrl: trimSlash(env.LAIS_KGL_RECORDS_TABLE_URL || `${serviceRoot}/FeatureServer/2`),
   };
 }
 

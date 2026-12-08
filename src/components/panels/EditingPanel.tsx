@@ -371,14 +371,9 @@ function ParcelFabricCard() {
 
 function ActiveRecordCard({ editing }: { editing: boolean }) {
   const active = useEditing((s) => s.activeRecord);
-<<<<<<< HEAD
-  const currentVersion = useEditing((s) => s.current?.name);
-  const kglRecordVersion = useEditing((s) => s.kglRecordVersion);
-=======
   const autoRecordFor = useEditing((s) => s.autoRecordFor);
   // A LAIS transaction's version is edited under its own record only.
   const locked = useEditing((s) => !!s.transactionScope && scopeApplies(s.transactionScope, s.current?.guid));
->>>>>>> 737836b146f8b489697b5618c8cc366c5760b72e
   const [query, setQuery] = useState("");
   const [rows, setRows] = useState<RecordRow[] | null>(null);
   const [creating, setCreating] = useState(false);
@@ -500,7 +495,7 @@ function ActiveRecordCard({ editing }: { editing: boolean }) {
               </calcite-button>
             </div>
           </div>
-        ) : currentVersion && kglRecordVersion === currentVersion ? null : (
+        ) : (
           <calcite-button scale="s" appearance="outline" icon-start="plus" onClick={() => setCreating(true)}>
             New record
           </calcite-button>

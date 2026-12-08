@@ -16,8 +16,6 @@ import { prepareLaisRecord } from "../../services/lais/laisRecords";
 import { recordService } from "../parcel-fabric/recordService";
 import { arcgisError, describeArcGISError, fetchServiceJson } from "../../services/arcgis/serviceMetadata";
 import { audit } from "../../services/audit/audit";
-import { ensureKglRecordOnStartEditing } from "../../services/lais/kglRecords";
-import { recordService } from "../parcel-fabric/recordService";
 import type { Permission } from "../../types/app";
 
 /**
@@ -358,23 +356,6 @@ class VersionSession {
       this.store.patch({ session: "reading" });
       audit("edit-session.start", "failure", current.name, { error: describeArcGISError(e) });
       throw arcgisError(e);
-    }
-    if (isLaisVersionName(current.name)) {
-      try {
-        const sessionId = this.editSessionId();
-        if (!sessionId) throw new Error("The edit session ID was not available.");
-        const result = await ensureKglRecordOnStartEditing(current.name, sessionId);
-        this.store.patch({ kglRecordVersion: current.name });
-        if (result.data.object_id !== undefined && result.data.global_id && result.data.name) {
-          recordService.setActive({
-            objectId: result.data.object_id,
-            globalId: result.data.global_id,
-            name: result.data.name,
-          });
-        }
-      } catch (e) {
-        useApp.getState().notify("warning", "Editing started, but KGL record creation failed", (e as Error).message);
-      }
     }
   }
 

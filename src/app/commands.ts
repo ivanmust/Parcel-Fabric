@@ -37,18 +37,9 @@ async function guarded(label: string, fn: () => Promise<unknown>) {
 /** Save; on a LAIS transaction's version, then tell LAIS the edits are done. */
 async function saveAndSendEditingDone(versionName: string | null) {
   const lais = useApp.getState().config?.features?.laisEditingDone && isLaisVersionName(versionName);
-<<<<<<< HEAD
-  if (!lais || !versionName) return;
-  try {
-    const notice = afterSaveNotice(await sendEditingDoneAfterSave(versionName));
-    if (notice) useApp.getState().notify(notice.kind, notice.title, notice.message);
-  } catch (e) {
-    useApp.getState().notify("warning", "Saved, but Edits done failed", (e as Error).message);
-=======
   if (!lais || !versionName) {
     await versionSession.save();
     return;
->>>>>>> 737836b146f8b489697b5618c8cc366c5760b72e
   }
   // The server reads the saved version, which it cannot do while this browser holds the edit lock:
   // send between the save and the restart of the edit session.

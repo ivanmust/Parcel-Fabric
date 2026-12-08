@@ -77,10 +77,7 @@ function decidable(entry: LedgerEntry | undefined, transactionId: string, eventI
   if (!done || done.status !== "delivered") {
     throw new DecisionError(409, "NOT_SUBMITTED", "GIS has not sent this transaction's work for approval yet. Save it, then use Edits done and wait for LAIS to receive the notification.");
   }
-<<<<<<< HEAD
-=======
   // No event_id means "the latest work GIS sent"; one that is given must be that work.
->>>>>>> 737836b146f8b489697b5618c8cc366c5760b72e
   if (eventId && eventId.toLowerCase() !== done.eventId.toLowerCase()) {
     throw new DecisionError(409, "EVENT_MISMATCH", `event_id is not the latest work GIS sent for this transaction. Decide on event ${done.eventId}.`, { latest_event_id: done.eventId });
   }

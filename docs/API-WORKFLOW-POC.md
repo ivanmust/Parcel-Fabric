@@ -22,7 +22,7 @@ Configure these values in the new deployment's protected environment configurati
 
 These settings are already supported by [server/src/config/env.ts](../server/src/config/env.ts). Set `APP_ORIGINS` to the browser-visible application origin. Set `LAIS_ARCGIS_REFERER` to the referer configured for the LAIS ArcGIS account.
 
-The POC service's layer and table IDs have not been confirmed. The existing defaults assume the Plot layer is `FeatureServer/17` and the KGL records table is `FeatureServer/2`. Before enabling LAIS workflows, inspect the POC FeatureServer metadata and set `LAIS_PARCEL_LAYER_URL` and `LAIS_KGL_RECORDS_TABLE_URL` to the verified layer/table URLs. Also verify the field names, domains, branch-versioning, and required editing capabilities.
+The POC service's layer and table IDs have not been confirmed. The existing default assumes the Plot layer is `FeatureServer/17`; the Records table is found through the Plot layer's `CreatedByRecord` relationship. Before enabling LAIS workflows, inspect the POC FeatureServer metadata and set `LAIS_PARCEL_LAYER_URL` to the verified layer URL. Also verify the field names, domains, branch-versioning, and required editing capabilities.
 
 ## Existing request and data flow
 

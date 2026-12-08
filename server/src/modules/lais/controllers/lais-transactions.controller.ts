@@ -5,12 +5,8 @@ import { ApiKeyOnly } from "../../../common/auth/auth.decorators.js";
 import { ReqInfo, type RequestInfo } from "../../../common/http/request-info.js";
 import { STAGES } from "../models/transaction.model.js";
 import { SubmitTransactionDto } from "../dto/transaction.dto.js";
-<<<<<<< HEAD
-import { RejectTransactionDto } from "../dto/decision.dto.js";
-=======
 import { ParcelPreviewResponseDto } from "../dto/parcel-preview.dto.js";
 import { ApproveTransactionDto, RejectTransactionDto } from "../dto/decision.dto.js";
->>>>>>> 737836b146f8b489697b5618c8cc366c5760b72e
 import { ApprovalResponseDto, ChangesResponseDto, LaisFailureDto, RejectionResponseDto, TransactionListResponseDto, TransactionResponseDto } from "../dto/lais-response.dto.js";
 import { LaisTransactionsService } from "../services/lais-transactions.service.js";
 
@@ -91,12 +87,17 @@ export class LaisTransactionsController {
   @HttpCode(200)
   @ApiOperation({
     summary: "Registrar approved: GIS assigns UPIs, posts the version and answers the UPIs by parcel_ref",
-    description: "No request body. The transaction ID is in the path; GIS uses its latest delivered Edits done notification and records the approver as LAIS. Safe to repeat after a failure; it reuses the same UPIs.",
+    description:
+      "The body is optional. Without one, GIS uses its latest delivered Edits done notification and records the approver as LAIS. " +
+      "With one: approved_by names the registrar, event_id (if given) must be the latest notification, and cell is used only when the parent parcels give no single cell. " +
+      "Safe to repeat after a failure; it reuses the same UPIs.",
   })
+  @ApiBody({ type: ApproveTransactionDto, required: false })
   @ApiOkResponse({ type: ApprovalResponseDto })
-  @ApiResponse({ status: 409, description: "FLOW_NOT_ENABLED, NOT_SUBMITTED, ALREADY_APPROVED, CELL_REQUIRED, RECONCILE_CONFLICT, VERSION_IN_USE, …", type: LaisFailureDto })
-  approve(@Param("transactionId") transactionId: string, @ReqInfo() info: RequestInfo) {
-    return this.transactions.approve(transactionId, info);
+  @ApiResponse({ status: 409, description: "FLOW_NOT_ENABLED, NOT_SUBMITTED, EVENT_MISMATCH, ALREADY_APPROVED, CELL_REQUIRED, RECONCILE_CONFLICT, VERSION_IN_USE, …", type: LaisFailureDto })
+  @ApiResponse({ status: 422, description: "VALIDATION_FAILED: unknown field, wrong type, bad event_id or cell", type: LaisFailureDto })
+  approve(@Param("transactionId") transactionId: string, @Body() body: unknown, @ReqInfo() info: RequestInfo) {
+    return this.transactions.approve(transactionId, body, info);
   }
 
   @Post(":transactionId/reject")

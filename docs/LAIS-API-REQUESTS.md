@@ -248,7 +248,7 @@ LAIS's reply body can be any JSON. If it has a `message`, GIS shows that to the 
 | Field | Required | Rule |
 |---|---|---|
 | `event_id` | no | The UUID from the editing-done notification. When left out, GIS approves the latest work it sent. When given, it must be the latest one. |
-| `approved_by` | yes | Up to 100 characters |
+| `approved_by` | no | The registrar who approved, up to 100 characters. Recorded as `LAIS` when left out. The whole body may be left out too: GIS then approves the latest work it sent, approved by `LAIS`. |
 | `cell` | no | The new UPIs always follow the parent parcels' UPI (its `province/district/sector/cell` prefix), and this field is ignored then. It is used only when the parents cannot decide (a Merge across cells, or no parent), a UPI prefix such as `1/02/13/02`. |
 
 GIS assigns the new UPIs, posts the version to the official data and answers HTTP 200. `data` is the transaction (as in section 1, with `stage` `Posted`) plus:
