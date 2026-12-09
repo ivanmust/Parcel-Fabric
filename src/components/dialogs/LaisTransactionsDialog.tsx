@@ -7,6 +7,8 @@ import { useEditing } from "../../stores/editingStore";
 import { useApp } from "../../stores/appStore";
 import { adoptLaisVersion, describeStatus, listLaisTransactions, type LaisTransactionSummary } from "../../services/lais/editingDone";
 import { EditingDoneDialog } from "./EditingDoneDialog";
+import { ApiError } from "../../services/api/apiClient";
+import { calciteInput } from "../../utils/calciteInput";
 
 /**
  * LAIS transactions awaiting review.
@@ -29,6 +31,7 @@ export function LaisTransactionsDialog({ open, onClose }: { open: boolean; onClo
   const [editingDoneFor, setEditingDoneFor] = useState<LaisTransactionSummary | null>(null);
   const [adoptingGuid, setAdoptingGuid] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
+  const [needUpis, setNeedUpis] = useState<{ version: VersionInfo; first: string; count: number; text: string } | null>(null);
 
   const loadTransactions = useCallback(async () => {
     if (!enabled || !canEdit) return;
@@ -65,17 +68,32 @@ export function LaisTransactionsDialog({ open, onClose }: { open: boolean; onClo
   };
 
   // A LAIS version this server did not record: rebuild its record from the version (nothing is changed in GIS).
-  const registerVersion = async (v: VersionInfo) => {
+  const registerVersion = async (v: VersionInfo, UPIs?: string[]) => {
     setAdoptingGuid(v.versionIdentifier.guid);
     setError(null);
     try {
-      await adoptLaisVersion(v.versionIdentifier.name);
+      await adoptLaisVersion(v.versionIdentifier.name, UPIs);
+      setNeedUpis(null);
       await loadTransactions();
     } catch (e) {
-      setError((e as Error).message);
+      // A transaction over several parcels: the version names only the first UPI, so ask for all of them.
+      if (e instanceof ApiError && e.code.toLowerCase() === "upis_required") {
+        const first = /names the first \(([^)]+)\)/.exec(e.message)?.[1] ?? "";
+        const count = Number(/Give all (\d+) UPIs/.exec(e.message)?.[1] ?? 2);
+        setNeedUpis((prev) => ({ version: v, first, count, text: prev?.version.versionIdentifier.guid === v.versionIdentifier.guid ? prev.text : first }));
+        setError(UPIs ? e.message : null);
+      } else {
+        setError((e as Error).message);
+      }
     } finally {
       setAdoptingGuid(null);
     }
+  };
+
+  const submitUpis = () => {
+    if (!needUpis) return;
+    const UPIs = needUpis.text.split(/[\s,;]+/).filter(Boolean);
+    void registerVersion(needUpis.version, UPIs);
   };
 
   const refresh = () => {
@@ -107,6 +125,33 @@ export function LaisTransactionsDialog({ open, onClose }: { open: boolean; onClo
         {error && (
           <calcite-notice open kind="danger" scale="s" style={{ marginBottom: 10 }}>
             <div slot="message">{error}</div>
+          </calcite-notice>
+        )}
+
+        {needUpis && (
+          <calcite-notice open kind="warning" scale="s" style={{ marginBottom: 10 }}>
+            <div slot="title">{needUpis.version.versionIdentifier.name} covers {needUpis.count} parcels</div>
+            <div slot="message">
+              <div style={{ marginBottom: 6 }}>
+                The version names only the first parcel ({needUpis.first}). Enter all {needUpis.count} UPIs, separated by commas or spaces.
+              </div>
+              <div className="ps-row" style={{ gap: 8 }}>
+                <calcite-input-text
+                  scale="s"
+                  style={{ flex: 1 }}
+                  value={needUpis.text}
+                  placeholder={`${needUpis.first}, …`}
+                  oncalciteInputTextInput={calciteInput((text) => setNeedUpis((n) => (n ? { ...n, text } : n)))}
+                  onKeyDown={(e) => e.key === "Enter" && submitUpis()}
+                />
+                <calcite-button scale="s" loading={!!adoptingGuid || undefined} disabled={!!adoptingGuid || undefined} onClick={submitUpis}>
+                  Register
+                </calcite-button>
+                <calcite-button scale="s" appearance="outline" kind="neutral" disabled={!!adoptingGuid || undefined} onClick={() => setNeedUpis(null)}>
+                  Cancel
+                </calcite-button>
+              </div>
+            </div>
           </calcite-notice>
         )}
 
