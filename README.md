@@ -68,6 +68,7 @@ The API is a NestJS app; its OpenAPI description is generated from the controlle
 | `src/stores/` | App state (Zustand) |
 | `server/src/` | NestJS API: `common/` (auth guard, errors, ArcGIS client, audit log), `config/`, `modules/<feature>/` (controllers, services, dto, models, repositories, domain) |
 | `tests/e2e/` | Live end-to-end tests |
+| `tools/arcgis-pro/` | ArcGIS Pro toolbox: Preview + Send “Editing done” to LAIS (same API as the web app) |
 
 ## Security model
 

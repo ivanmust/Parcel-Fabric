@@ -109,6 +109,8 @@ The approval flow agreed with LAIS on 2026-11-26:
 
 Code: [editing-done.ts](../server/src/modules/lais/domain/editing-done.ts), [lais-editing.controller.ts](../server/src/modules/lais/controllers/lais-editing.controller.ts) (`/api/lais-editing`, signed-in editors or the API key), [src/components/dialogs/EditingDoneDialog.tsx](../src/components/dialogs/EditingDoneDialog.tsx).
 
+**ArcGIS Pro:** editors who finish in Pro can run the toolbox in [tools/arcgis-pro/](../tools/arcgis-pro/) (**Preview Editing done** / **Send Editing done** — same `/api/lais-editing` calls as the web button). See [tools/arcgis-pro/README.md](../tools/arcgis-pro/README.md). Alternatively, set Plot `editing_status = "Edits done"` on the new parcels; the server scan (`LAIS_EDITS_DONE_SCAN_MS`) then sends the notification itself.
+
 ## Editing a transaction's version in the web app
 
 **Switch to this version** (Version Manager, or LAIS transactions ▸ Open version) does the whole start in one go: switches to the version, closes the version windows, goes to the map, zooms to the transaction's UPI(s) and selects them, starts editing (which creates the Parcel Fabric record named after the version), makes that record the active one (the Editing panel lists it, locked) and leaves the editor ready. A version that is not a LAIS transaction's only switches and closes the window.

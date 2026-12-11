@@ -12,8 +12,15 @@ import { AdoptError, adoptVersion } from "../domain/adopt-version.js";
 import { editingDoneEnabled, previewEditingDone, requestEditingDone, transactionsForEditors, webhookConfigured } from "../domain/editing-done.js";
 
 
-/** The editor named in the notification: the signed-in user, or nobody for the API key. */
-const editorName = (user: SessionUser) => (user.isApiClient ? "" : user.username);
+/**
+ * The editor named in the notification (LAIS requires edited_by).
+ * Portal users: their username. API key: optional body/query `edited_by` (ArcGIS Pro toolbox), else empty.
+ */
+function editorName(user: SessionUser, editedBy?: unknown): string {
+  if (typeof editedBy === "string" && editedBy.trim()) return editedBy.trim().slice(0, 120);
+  if (!user.isApiClient && user.username) return user.username;
+  return "";
+}
 
 function requireEnabled(): void {
   if (!editingDoneEnabled()) throw new HttpError(503, "Editing done is switched off on this server (LAIS_EDITING_DONE).", "feature_disabled");
@@ -84,25 +91,42 @@ export class LaisEditingService {
   }
 
   /** What would be sent to LAIS, with any problems to fix first. Sends nothing. */
-  async preview(transactionId: string, user: SessionUser) {
+  async preview(transactionId: string, user: SessionUser, editedBy?: unknown) {
     requireEnabled();
     const id = requireTransactionId(transactionId);
     try {
-      return await previewEditingDone(id, editorName(user));
+      return await previewEditingDone(id, editorName(user, editedBy));
     } catch (error) {
       throw editingFailure(error, id, "preview");
     }
   }
 
   /** The editor has finished: send the work under the record named after the version to LAIS. 200 delivered, else 202. */
-  async editingDone(transactionId: string, user: SessionUser, info: RequestInfo) {
+  async editingDone(transactionId: string, user: SessionUser, info: RequestInfo, body?: unknown) {
     requireEnabled();
     const id = requireTransactionId(transactionId);
+    const editedBy = editorName(user, (body as { edited_by?: unknown } | null)?.edited_by);
+    if (!editedBy) {
+      throw new HttpError(
+        400,
+        "edited_by is required (LAIS rejects an empty editor). Pass { \"edited_by\": \"portalUsername\" } when using the API key, or sign in as a Portal user.",
+        "edited_by_required",
+      );
+    }
     const audit = (outcome: "success" | "failure", details: Record<string, unknown>) =>
-      void writeAudit({ username: user.username, appRole: user.appRole, action: "lais.editing-done", target: id, outcome, details, ip: info.ip, requestId: info.requestId }).catch(() => undefined);
+      void writeAudit({
+        username: editedBy,
+        appRole: user.appRole,
+        action: "lais.editing-done",
+        target: id,
+        outcome,
+        details: { ...details, via: user.isApiClient ? "api-key" : "portal" },
+        ip: info.ip,
+        requestId: info.requestId,
+      }).catch(() => undefined);
 
     try {
-      const result = await withServiceToken((token) => requestEditingDone(token, id, editorName(user)));
+      const result = await withServiceToken((token) => requestEditingDone(token, id, editedBy));
       const { view } = result;
       audit(view.status === "refused" || view.status === "failed" ? "failure" : "success", {
         record: view.record_name,

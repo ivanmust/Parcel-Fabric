@@ -47,23 +47,32 @@ export class LaisEditingController {
   @Get(":transactionId/preview")
   @ApiOperation({ summary: "The editing.completed notification for this transaction (sends nothing)" })
   @ApiOkResponse({ type: NotificationPreviewDto, description: "The notification as LAIS receives it; event_id and sent_at stay null until it is sent" })
+  @ApiQuery({ name: "edited_by", required: false, description: "Editor name for API-key callers (LAIS requires edited_by). Portal callers use the signed-in user." })
   @ApiResponse({ status: 422, description: "not_ready: the work is not finished; error.details.problems says what to fix" })
-  preview(@Param("transactionId") transactionId: string, @CurrentUser() user: SessionUser) {
-    return this.editing.preview(transactionId, user);
+  preview(@Param("transactionId") transactionId: string, @CurrentUser() user: SessionUser, @Query("edited_by") editedBy?: string) {
+    return this.editing.preview(transactionId, user, editedBy);
   }
 
   @Post(":transactionId/editing-done")
   @ApiOperation({
     summary: "Send the finished work to LAIS for the registrar's approval",
-    description: "Only the transactionId: the work must use the Parcel Fabric record named after the version. Sends the editing.completed notification (the preview's format) to LAIS_WEBHOOK_URL with LAIS_WEBHOOK_METHOD (PUT) and X-API-Key = LAIS_WEBHOOK_KEY. 200 when LAIS received it, 202 while it is being retried.",
+    description:
+      "The work must use the Parcel Fabric record named after the version. Sends editing.completed to LAIS_WEBHOOK_URL. " +
+      "Portal callers are named as edited_by automatically. API-key callers (e.g. ArcGIS Pro) must send { \"edited_by\": \"portalUsername\" }. " +
+      "200 when LAIS received it, 202 while it is being retried.",
+  })
+  @ApiBody({
+    required: false,
+    schema: { type: "object", properties: { edited_by: { type: "string", example: "publisher", description: "Required when authenticating with X-API-Key" } } },
   })
   async editingDone(
     @Param("transactionId") transactionId: string,
+    @Body() body: unknown,
     @CurrentUser() user: SessionUser,
     @ReqInfo() info: RequestInfo,
     @Res({ passthrough: true }) response: Response,
   ) {
-    const result = await this.editing.editingDone(transactionId, user, info);
+    const result = await this.editing.editingDone(transactionId, user, info, body);
     response.status(result.status);
     return result.body;
   }

@@ -11,3 +11,5 @@ server/.env
 docs/service-inspection.json
 docs/service-inspection-summary.txt
 *.tsbuildinfo
+tools/arcgis-pro/config.json
+tools/arcgis-pro/config.local.json

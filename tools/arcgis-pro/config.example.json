@@ -1,0 +1,8 @@
+{
+  "api_base_url": "https://gis.qtglobal.rw/api",
+  "portal_url": "https://gis.qtglobal.rw/portal",
+  "client_origin": "http://localhost:5174",
+  "auth_mode": "ApiKey",
+  "api_key": "PUT_LAIS_API_KEY_HERE",
+  "edited_by": "your.portal.username"
+}

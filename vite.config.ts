@@ -18,6 +18,8 @@ export default defineConfig(({ mode }) => {
     server: {
       port: 5174,
       strictPort: true,
+      // ArcGIS Pro locks .pyt toolboxes; watching them crashes Vite with EBUSY on Windows.
+      watch: { ignored: ["**/tools/arcgis-pro/**"] },
       proxy: { "/api": { target: apiTarget, changeOrigin: false } },
     },
     preview: { port: 5174, proxy: { "/api": { target: apiTarget } } },

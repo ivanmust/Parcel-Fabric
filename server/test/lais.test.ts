@@ -1205,7 +1205,10 @@ describe("editing done: GIS tells LAIS the work is ready for the registrar", () 
     assert.equal(previewed.status, 200);
     const payload = (await previewed.json()) as Record<string, any>;
     assert.equal(payload.version_name, VERSION);
-    assert.equal(payload.edited_by, "", "no person is signed in with the key");
+    assert.equal(payload.edited_by, "", "no person is signed in with the key and no edited_by query");
+    const named = await withKey(`${preview}?edited_by=pro.editor`);
+    assert.equal(named.status, 200);
+    assert.equal(((await named.json()) as Record<string, any>).edited_by, "pro.editor");
     assert.equal((await withKey("/transactions")).status, 200);
 
     assert.equal((await withKey(preview, { headers: { "x-api-key": "wrong" } })).status, 401);
@@ -1213,10 +1216,18 @@ describe("editing done: GIS tells LAIS the work is ready for the registrar", () 
     assert.equal((await fetch(`${editingBase()}${preview}`, { headers: client() })).status, 401);
     assert.equal((await editing(preview, { token: "viewer-token" })).status, 403);
 
-    const sent = await withKey(`/transactions/${valid.Transaction_ID}/editing-done`, { method: "POST", body: "{}" });
+    const missingEditor = await withKey(`/transactions/${valid.Transaction_ID}/editing-done`, { method: "POST", body: "{}" });
+    assert.equal(missingEditor.status, 400);
+    assert.equal(((await missingEditor.json()) as Record<string, any>).error.code, "edited_by_required");
+    assert.equal(fake.webhook.calls.length, 0);
+
+    const sent = await withKey(`/transactions/${valid.Transaction_ID}/editing-done`, {
+      method: "POST",
+      body: JSON.stringify({ edited_by: "pro.editor" }),
+    });
     assert.equal(sent.status, 200, await sent.clone().text());
     assert.equal(fake.webhook.calls.length, 1);
-    assert.equal(fake.webhook.calls[0]!.body.edited_by, "");
+    assert.equal(fake.webhook.calls[0]!.body.edited_by, "pro.editor");
   });
 
   test("the API key also opens the web-app endpoints, as one fixed API client identity", async () => {
